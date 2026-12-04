@@ -202,6 +202,7 @@ class AudioPitchEditorActivity : Activity() {
         root.addView(correctionSummary)
         var activePlan: PitchCorrectionPlanner.Plan? = null
         var selectedCorrectionIndex = 0
+        var visibleCorrectionIndices: List<Int> = emptyList()
         val eventChoices = Spinner(this).apply {
             adapter = ArrayAdapter(this@AudioPitchEditorActivity, android.R.layout.simple_spinner_dropdown_item, mutableListOf("لا توجد أحداث"))
             isEnabled = false
@@ -222,8 +223,22 @@ class AudioPitchEditorActivity : Activity() {
 
         fun showCorrectionPlan(plan: PitchCorrectionPlanner.Plan) {
             activePlan = plan
-            val choices = plan.corrections.mapIndexed { index, item ->
-                "%02d  %.2fث  %s  →  %d سنت".format(index + 1, item.timeSeconds, item.sourceNote, item.shiftCents)
+            // Keep the spinner responsive on long recordings while retaining access
+            // to events across the complete correction plan.
+            val total = plan.corrections.size
+            val visibleCount = minOf(total, 250)
+            visibleCorrectionIndices = if (visibleCount == total) {
+                (0 until total).toList()
+            } else if (visibleCount <= 1) {
+                listOf(0)
+            } else {
+                (0 until visibleCount).map { slot ->
+                    (slot.toLong() * (total - 1) / (visibleCount - 1)).toInt()
+                }.distinct()
+            }
+            val choices = visibleCorrectionIndices.map { index ->
+                val item = plan.corrections[index]
+                "%04d  %.2fث  %s  →  %d سنت".format(index + 1, item.timeSeconds, item.sourceNote, item.shiftCents)
             }
             @Suppress("UNCHECKED_CAST")
             val adapter = eventChoices.adapter as ArrayAdapter<String>
@@ -231,7 +246,9 @@ class AudioPitchEditorActivity : Activity() {
             adapter.addAll(if (choices.isEmpty()) listOf("لا توجد نغمات واضحة") else choices)
             adapter.notifyDataSetChanged()
             eventChoices.isEnabled = choices.isNotEmpty()
-            selectedCorrectionIndex = selectedCorrectionIndex.coerceIn(0, (choices.size - 1).coerceAtLeast(0))
+            selectedCorrectionIndex = selectedCorrectionIndex.coerceIn(0, (total - 1).coerceAtLeast(0))
+            val visiblePosition = visibleCorrectionIndices.indexOf(selectedCorrectionIndex).takeIf { it >= 0 } ?: 0
+            selectedCorrectionIndex = visibleCorrectionIndices.getOrNull(visiblePosition) ?: 0
             val first = plan.corrections.getOrNull(selectedCorrectionIndex)
             manualTargetLabel.text = first?.let {
                 "الهدف: MIDI×2 = ${it.targetQuarterMidi}  •  ${"%.2f".format(it.targetHz)} Hz"
@@ -247,8 +264,8 @@ class AudioPitchEditorActivity : Activity() {
         eventChoices.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                selectedCorrectionIndex = position
-                val item = activePlan?.corrections?.getOrNull(position)
+                selectedCorrectionIndex = visibleCorrectionIndices.getOrNull(position) ?: position
+                val item = activePlan?.corrections?.getOrNull(selectedCorrectionIndex)
                 manualTargetLabel.text = item?.let {
                     "الهدف: MIDI×2 = ${it.targetQuarterMidi}  •  ${"%.2f".format(it.targetHz)} Hz"
                 } ?: "لا توجد نغمات قابلة للتعديل"
@@ -264,7 +281,8 @@ class AudioPitchEditorActivity : Activity() {
                 plan, item.timeSeconds, item.targetQuarterMidi + step, 0.01
             )
             showCorrectionPlan(updated)
-            eventChoices.setSelection(selectedCorrectionIndex)
+            val visiblePosition = visibleCorrectionIndices.indexOf(selectedCorrectionIndex)
+            if (visiblePosition >= 0) eventChoices.setSelection(visiblePosition)
             status.text = "تم تعديل هدف النغمة المحددة في الخريطة فقط؛ الملف الصوتي لم يتغير."
         }
         lowerQuarter.setOnClickListener { changeSelectedTarget(-1) }
