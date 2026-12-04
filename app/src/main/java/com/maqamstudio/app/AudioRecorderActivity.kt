@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.MediaPlayer
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.Button
@@ -14,6 +15,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.concurrent.thread
@@ -26,6 +28,8 @@ class AudioRecorderActivity : Activity() {
     private lateinit var state: TextView
     private lateinit var toggle: Button
     private lateinit var save: Button
+    private lateinit var preview: Button
+    private var previewPlayer: MediaPlayer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,10 +50,15 @@ class AudioRecorderActivity : Activity() {
             text = "بدء التسجيل"
             setOnClickListener { if (active) stopRecording() else startRecording() }
         }
+        preview = Button(this).apply {
+            text = "▶ معاينة التسجيل"
+            isEnabled = false
+            setOnClickListener { playPreview() }
+        }
         save = Button(this).apply {
             text = "حفظ التسجيل WAV"
             isEnabled = false
-            setOnClickListener { saveRecording() }
+            setOnClickListener { stopPreview(); saveRecording() }
         }
         root.addView(TextView(this).apply {
             text = "مسجل Maqam Studio"
@@ -58,6 +67,7 @@ class AudioRecorderActivity : Activity() {
         })
         root.addView(state)
         root.addView(toggle)
+        root.addView(preview)
         root.addView(save)
         root.addView(Button(this).apply { text = "رجوع"; setOnClickListener { finish() } })
         setContentView(root)
@@ -107,7 +117,44 @@ class AudioRecorderActivity : Activity() {
         recorder = null
         toggle.text = "بدء تسجيل جديد"
         state.text = "انتهى التسجيل. يمكنك حفظ الملف."
-        save.isEnabled = synchronized(pcm) { pcm.size() > 0 }
+        val hasAudio = synchronized(pcm) { pcm.size() > 0 }
+        save.isEnabled = hasAudio
+        preview.isEnabled = hasAudio
+    }
+
+    private fun playPreview() {
+        if (previewPlayer?.isPlaying == true) { stopPreview(); return }
+        try {
+            val data = synchronized(pcm) { pcm.toByteArray() }
+            if (data.isEmpty()) throw IllegalStateException("لا يوجد تسجيل لمعاينته")
+            val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+                put("RIFF".toByteArray()); putInt(36 + data.size)
+                put("WAVE".toByteArray()); put("fmt ".toByteArray()); putInt(16)
+                putShort(1); putShort(1); putInt(rate); putInt(rate * 2)
+                putShort(2); putShort(16); put("data".toByteArray()); putInt(data.size)
+            }.array()
+            val file = File(cacheDir, "recording-preview.wav")
+            file.writeBytes(header + data)
+            stopPreview()
+            previewPlayer = MediaPlayer().apply {
+                setDataSource(file.absolutePath)
+                setOnCompletionListener { stopPreview() }
+                prepare()
+                start()
+            }
+            preview.text = "■ إيقاف المعاينة"
+            state.text = "تتم معاينة التسجيل قبل الحفظ…"
+        } catch (e: Exception) {
+            stopPreview()
+            Toast.makeText(this, e.message ?: "تعذرت معاينة التسجيل", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun stopPreview() {
+        try { previewPlayer?.stop() } catch (_: Exception) {}
+        try { previewPlayer?.release() } catch (_: Exception) {}
+        previewPlayer = null
+        if (::preview.isInitialized) preview.text = "▶ معاينة التسجيل"
     }
 
     private fun saveRecording() {
@@ -160,6 +207,7 @@ class AudioRecorderActivity : Activity() {
 
     override fun onDestroy() {
         if (active) stopRecording()
+        stopPreview()
         super.onDestroy()
     }
 
