@@ -89,26 +89,78 @@ class MainActivity : Activity() {
         fun detect(input: FloatArray, rate: Int): Reading {
             val n = input.size
             if (n < 1024) return Reading(0.0, "—", 0, 0.0)
-            val x = FloatArray(n) { input[it] * (0.5 - 0.5*cos(2.0*PI*it/(n-1))).toFloat() }
-            var energy = 0.0
-            for (v in x) energy += v*v
-            if (energy / n < 0.000012) return Reading(0.0, "صمت", 0, 0.0)
-            val minLag = rate / 1000
+
+            // YIN difference function with cumulative mean normalized difference.
+            val minLag = (rate / 1000).coerceAtLeast(2)
             val maxLag = min(rate / 65, n / 2)
-            var bestLag = -1
-            var best = -1.0
-            for (lag in minLag..maxLag) {
-                var sum = 0.0
-                for (i in 0 until n-lag) sum += x[i] * x[i+lag]
-                if (sum > best) { best = sum; bestLag = lag }
+            val windowSize = n - maxLag
+            var energy = 0.0
+            for (i in 0 until windowSize) {
+                val v = input[i].toDouble()
+                energy += v * v
             }
-            if (bestLag <= 0) return Reading(0.0, "—", 0, 0.0)
-            val hz = rate.toDouble() / bestLag
+            if (energy / windowSize < 0.000012) return Reading(0.0, "صمت", 0, 0.0)
+
+            val difference = DoubleArray(maxLag + 1)
+            for (tau in 1..maxLag) {
+                var sum = 0.0
+                var i = 0
+                while (i < windowSize) {
+                    val delta = input[i].toDouble() - input[i + tau].toDouble()
+                    sum += delta * delta
+                    i++
+                }
+                difference[tau] = sum
+            }
+
+            val normalized = DoubleArray(maxLag + 1)
+            normalized[0] = 1.0
+            var running = 0.0
+            for (tau in 1..maxLag) {
+                running += difference[tau]
+                normalized[tau] = if (running > 0.0) difference[tau] * tau / running else 1.0
+            }
+
+            val threshold = 0.18
+            var candidate = -1
+            var tau = minLag
+            while (tau <= maxLag) {
+                if (normalized[tau] < threshold) {
+                    while (tau < maxLag && normalized[tau + 1] < normalized[tau]) tau++
+                    candidate = tau
+                    break
+                }
+                tau++
+            }
+            if (candidate < 0) {
+                var bestValue = Double.POSITIVE_INFINITY
+                for (lag in minLag..maxLag) {
+                    if (normalized[lag] < bestValue) {
+                        bestValue = normalized[lag]
+                        candidate = lag
+                    }
+                }
+                if (candidate < 0 || bestValue > 0.42) return Reading(0.0, "—", 0, 0.0)
+            }
+
+            val left = (candidate - 1).coerceAtLeast(minLag)
+            val right = (candidate + 1).coerceAtMost(maxLag)
+            val a = normalized[left]
+            val b = normalized[candidate]
+            val c = normalized[right]
+            val denominator = a - 2.0 * b + c
+            val adjustment = if (abs(denominator) > 1e-12) {
+                (0.5 * (a - c) / denominator).coerceIn(-0.5, 0.5)
+            } else 0.0
+            val refinedLag = candidate + adjustment
+            val hz = rate / refinedLag
             if (hz !in 60.0..1000.0) return Reading(0.0, "—", 0, 0.0)
+
             val midi = (69 + 12 * ln(hz / 440.0) / ln(2.0)).roundToInt()
             val exact = 440.0 * 2.0.pow((midi - 69) / 12.0)
             val cents = (1200 * ln(hz / exact) / ln(2.0)).roundToInt()
-            return Reading(hz, names[Math.floorMod(midi, 12)] + (midi / 12 - 1), cents, (best / energy).coerceIn(0.0, 1.0))
+            val confidence = (1.0 - normalized[candidate]).coerceIn(0.0, 1.0)
+            return Reading(hz, names[Math.floorMod(midi, 12)] + (midi / 12 - 1), cents, confidence)
         }
     }
 
