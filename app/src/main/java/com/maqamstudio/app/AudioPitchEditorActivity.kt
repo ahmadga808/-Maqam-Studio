@@ -26,7 +26,7 @@ import kotlin.math.roundToInt
 
 class AudioPitchEditorActivity : Activity() {
     private var source: Uri? = null
-    private var semitones = 0
+    private var quarterSteps = 0
     private var outputBytes: ByteArray? = null
     private lateinit var status: TextView
     private lateinit var amount: TextView
@@ -73,9 +73,9 @@ class AudioPitchEditorActivity : Activity() {
             }
         })
         root.addView(label("محرر طبقة الصوت", 26f))
-        root.addView(label("استورد ملف WAV بصيغة PCM 16-bit، ثم غيّر طبقة الصوت.", 15f))
+        root.addView(label("استورد WAV PCM 16-bit واضبط الطبقة بنصف أو ربع نغمة.", 15f))
         val choose = Button(this).apply {
-            text = "اختيار ملف صوت WAV"
+            text = "اختيار ملف صوت للتحرير (WAV)"
             setOnClickListener {
                 val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE); type = "audio/*"
@@ -115,7 +115,7 @@ class AudioPitchEditorActivity : Activity() {
         amount = label("التغيير: 0 نصف نغمة", 18f)
         root.addView(amount)
         val seek = SeekBar(this).apply {
-            max = 24; progress = 12
+            max = 48; progress = 24
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar?, value: Int, user: Boolean) {
                     semitones = value - 12
@@ -126,7 +126,7 @@ class AudioPitchEditorActivity : Activity() {
             })
         }
         root.addView(seek)
-        root.addView(label("ملاحظة: هذه النسخة تغيّر الطبقة بإعادة أخذ العينات، ولذلك تتغير سرعة ومدة الملف أيضاً. تمديد الزمن دون تغيير السرعة سيضاف في مرحلة لاحقة.", 13f))
+        root.addView(label("ملاحظة: هذه النسخة تغيّر الطبقة بخطوات 50 سنت عبر إعادة أخذ العينات، ولذلك تتغير سرعة ومدة الملف أيضاً. تمديد الزمن دون تغيير السرعة سيضاف في مرحلة لاحقة.", 13f))
         val process = Button(this).apply {
             text = "معالجة الصوت"
             setOnClickListener { prepareExport() }
@@ -210,7 +210,7 @@ class AudioPitchEditorActivity : Activity() {
             try {
                 val raw = contentResolver.openInputStream(input)?.use { it.readBytes() }
                     ?: throw IllegalStateException("تعذر قراءة الملف")
-                val processed = WavPitch.process(raw, semitones)
+                val processed = WavPitch.process(raw, quarterSteps)
                 outputBytes = processed
                 runOnUiThread {
                     previewButton.isEnabled = true
@@ -435,7 +435,7 @@ class AudioPitchEditorActivity : Activity() {
             val frameBytes = channels * 2
             val frames = dataSize / frameBytes
             require(frames > 1 && rate > 0) { "الملف الصوتي فارغ أو غير صالح" }
-            val factor = 2.0.pow(shift / 12.0)
+            val factor = 2.0.pow(shift / 24.0)
             val outFrames = (frames / factor).roundToInt().coerceAtLeast(1)
             require(outFrames.toLong() * frameBytes + 44 < Int.MAX_VALUE) { "الملف الناتج كبير جداً" }
             val pcm = ByteArray(outFrames * frameBytes)
