@@ -1,0 +1,188 @@
+package com.maqamstudio.app
+
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.Toast
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+class AudioPitchEditorActivity : Activity() {
+    private var source: Uri? = null
+    private var semitones = 0
+    private var outputBytes: ByteArray? = null
+    private lateinit var status: TextView
+    private lateinit var amount: TextView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(28, 36, 28, 28)
+            setBackgroundColor(0xFF090D16.toInt())
+            layoutDirection = LinearLayout.LAYOUT_DIRECTION_RTL
+        }
+        fun label(value: String, size: Float): TextView = TextView(this).apply {
+            text = value; textSize = size; setTextColor(0xFFFFFFFF.toInt())
+            setPadding(0, 12, 0, 12)
+        }
+        root.addView(label("محرر طبقة الصوت", 26f))
+        root.addView(label("استورد ملف WAV بصيغة PCM 16-bit، ثم غيّر طبقة الصوت.", 15f))
+        val choose = Button(this).apply {
+            text = "اختيار ملف صوت WAV"
+            setOnClickListener {
+                val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE); type = "audio/wav"
+                }
+                @Suppress("DEPRECATION")
+                startActivityForResult(i, 51)
+            }
+        }
+        root.addView(choose)
+        status = label("لم يتم اختيار ملف", 14f)
+        root.addView(status)
+        amount = label("التغيير: 0 نصف نغمة", 18f)
+        root.addView(amount)
+        val seek = SeekBar(this).apply {
+            max = 24; progress = 12
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, value: Int, user: Boolean) {
+                    semitones = value - 12
+                    amount.text = "التغيير: ${if (semitones > 0) "+" else ""}$semitones نصف نغمة"
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        root.addView(seek)
+        root.addView(label("ملاحظة: هذه النسخة تغيّر الطبقة بإعادة أخذ العينات، ولذلك تتغير سرعة ومدة الملف أيضاً. تمديد الزمن دون تغيير السرعة سيضاف في مرحلة لاحقة.", 13f))
+        val process = Button(this).apply {
+            text = "معالجة وحفظ نسخة جديدة"
+            setOnClickListener { prepareExport() }
+        }
+        root.addView(process)
+        root.addView(Button(this).apply { text = "رجوع"; setOnClickListener { finish() } })
+        setContentView(root)
+    }
+
+    @Deprecated("Legacy activity result API used for broad Android compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || data?.data == null) return
+        if (requestCode == 51) {
+            source = data.data
+            status.text = "تم اختيار الملف. اختر مقدار التغيير ثم اضغط معالجة."
+        } else if (requestCode == 52) {
+            val uri = data.data!!
+            val bytes = outputBytes ?: return
+            Thread {
+                try {
+                    contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: throw IllegalStateException("تعذر فتح ملف الحفظ")
+                    runOnUiThread { Toast.makeText(this, "تم حفظ الملف المعدّل بصيغة WAV", Toast.LENGTH_LONG).show() }
+                } catch (e: Exception) {
+                    runOnUiThread { Toast.makeText(this, e.message ?: "فشل الحفظ", Toast.LENGTH_LONG).show() }
+                }
+            }.start()
+        }
+    }
+
+    private fun prepareExport() {
+        val input = source
+        if (input == null) {
+            Toast.makeText(this, "اختر ملف WAV أولاً", Toast.LENGTH_SHORT).show()
+            return
+        }
+        status.text = "جارٍ تحليل ومعالجة الملف…"
+        Thread {
+            try {
+                val raw = contentResolver.openInputStream(input)?.use { it.readBytes() }
+                    ?: throw IllegalStateException("تعذر قراءة الملف")
+                val processed = WavPitch.process(raw, semitones)
+                outputBytes = processed
+                runOnUiThread {
+                    status.text = "اكتملت المعالجة. اختر مكان حفظ النسخة الجديدة."
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "audio/wav"
+                        putExtra(Intent.EXTRA_TITLE, "MaqamStudio-pitch-edited.wav")
+                    }
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(intent, 52)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    status.text = "تعذرت المعالجة: ${e.message ?: "صيغة غير مدعومة"}"
+                }
+            }
+        }.start()
+    }
+
+    private object WavPitch {
+        fun process(input: ByteArray, shift: Int): ByteArray {
+            require(input.size >= 44 && String(input, 0, 4) == "RIFF" && String(input, 8, 4) == "WAVE") {
+                "الملف ليس WAV صالحاً"
+            }
+            val b = ByteBuffer.wrap(input).order(ByteOrder.LITTLE_ENDIAN)
+            var pos = 12
+            var channels = 0; var rate = 0; var bits = 0; var format = 0
+            var dataStart = -1; var dataSize = 0
+            while (pos + 8 <= input.size) {
+                val id = String(input, pos, 4)
+                val size = b.getInt(pos + 4).coerceAtLeast(0)
+                val start = pos + 8
+                if (start + size > input.size) break
+                if (id == "fmt " && size >= 16) {
+                    format = b.getShort(start).toInt() and 0xffff
+                    channels = b.getShort(start + 2).toInt() and 0xffff
+                    rate = b.getInt(start + 4)
+                    bits = b.getShort(start + 14).toInt() and 0xffff
+                } else if (id == "data") {
+                    dataStart = start; dataSize = size; break
+                }
+                pos = start + size + (size and 1)
+            }
+            require(format == 1 && bits == 16 && channels in 1..2 && dataStart >= 0) {
+                "يدعم حالياً WAV PCM ‏16-bit أحادي أو ثنائي القناة فقط"
+            }
+            val frameBytes = channels * 2
+            val frames = dataSize / frameBytes
+            require(frames > 1 && rate > 0) { "الملف الصوتي فارغ أو غير صالح" }
+            val factor = 2.0.pow(shift / 12.0)
+            val outFrames = (frames / factor).roundToInt().coerceAtLeast(1)
+            require(outFrames.toLong() * frameBytes + 44 < Int.MAX_VALUE) { "الملف الناتج كبير جداً" }
+            val pcm = ByteArray(outFrames * frameBytes)
+            val src = ByteBuffer.wrap(input).order(ByteOrder.LITTLE_ENDIAN)
+            val dst = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
+            for (i in 0 until outFrames) {
+                val at = (i * factor).coerceAtMost((frames - 1).toDouble())
+                val left = at.toInt()
+                val right = (left + 1).coerceAtMost(frames - 1)
+                val fraction = at - left
+                for (ch in 0 until channels) {
+                    val a = src.getShort(dataStart + left * frameBytes + ch * 2).toInt()
+                    val z = src.getShort(dataStart + right * frameBytes + ch * 2).toInt()
+                    val value = (a + (z - a) * fraction).roundToInt().coerceIn(-32768, 32767)
+                    dst.putShort(value.toShort())
+                }
+            }
+            val out = ByteArrayOutputStream(44 + pcm.size)
+            val h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+            h.put("RIFF".toByteArray()); h.putInt(36 + pcm.size); h.put("WAVE".toByteArray())
+            h.put("fmt ".toByteArray()); h.putInt(16); h.putShort(1); h.putShort(channels.toShort())
+            h.putInt(rate); h.putInt(rate * frameBytes); h.putShort(frameBytes.toShort()); h.putShort(16)
+            h.put("data".toByteArray()); h.putInt(pcm.size)
+            out.write(h.array()); out.write(pcm)
+            return out.toByteArray()
+        }
+    }
+}
