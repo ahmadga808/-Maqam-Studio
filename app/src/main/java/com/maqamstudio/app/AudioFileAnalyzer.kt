@@ -35,7 +35,7 @@ object AudioFileAnalyzer {
             var sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             var pcmFloat = false
-            val samples = ArrayList<Float>(sampleRate * 30)
+            val samples = FloatAccumulator(sampleRate * 30)
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
@@ -64,7 +64,7 @@ object AudioFileAnalyzer {
                     }
                     MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
                     else -> if (outIndex >= 0) {
-                        val buffer = codec.getOutputBuffer(outIndex)!!
+                        val buffer = codec.getOutputBuffer(outIndex)!!.order(java.nio.ByteOrder.LITTLE_ENDIAN)
                         if (info.size > 0) {
                             buffer.position(info.offset)
                             buffer.limit(info.offset + info.size)
@@ -86,24 +86,30 @@ object AudioFileAnalyzer {
                         codec.releaseOutputBuffer(outIndex, false)
                     }
                 }
-                require(samples.size < sampleRate * 60 * 12) { "الملف أطول من الحد التحليلي الحالي (12 دقيقة)" }
+                require(samples.size < sampleRate * 60 * 5) { "الملف أطول من الحد التحليلي الحالي (5 دقائق) لتفادي استهلاك ذاكرة الهاتف" }
             }
             require(samples.size >= 4096) { "المقطع قصير جداً للتحليل" }
-            val data = FloatArray(samples.size) { samples[it] }
+            val data = samples.toArray()
             val wave = waveform(data, 220)
+            // Downsample by 4 for faster YIN analysis while retaining the original duration.
+            val analysisRate = (sampleRate / 4).coerceAtLeast(1)
+            val analysisData = FloatArray(data.size / 4) { index ->
+                val p = index * 4
+                (data[p] + data[p + 1] + data[p + 2] + data[p + 3]) * 0.25f
+            }
             val frames = ArrayList<NoteFrame>()
-            val window = 4096
+            val window = 2048
             val hop = 2048
             var start = 0
-            while (start + window <= data.size) {
-                val frame = data.copyOfRange(start, start + window)
-                val reading = yin(frame, sampleRate)
+            while (start + window <= analysisData.size) {
+                val frame = analysisData.copyOfRange(start, start + window)
+                val reading = yin(frame, analysisRate)
                 if (reading.first > 0.0 && reading.third >= 0.55) {
                     val hz = reading.first
                     val midi = (69.0 + 12.0 * ln(hz / 440.0) / ln(2.0)).roundToInt()
                     val exact = 440.0 * 2.0.pow((midi - 69) / 12.0)
                     val cents = (1200.0 * ln(hz / exact) / ln(2.0)).roundToInt()
-                    frames.add(NoteFrame(start.toDouble() / sampleRate, hz, names[Math.floorMod(midi,12)] + (midi / 12 - 1), cents, reading.third))
+                    frames.add(NoteFrame(start.toDouble() / analysisRate, hz, names[Math.floorMod(midi,12)] + (midi / 12 - 1), cents, reading.third))
                 }
                 start += hop
             }
@@ -113,6 +119,18 @@ object AudioFileAnalyzer {
             try { codec?.release() } catch (_: Exception) {}
             extractor.release()
         }
+    }
+
+
+    private class FloatAccumulator(initialCapacity: Int) {
+        private var values = FloatArray(initialCapacity.coerceAtLeast(1024))
+        var size: Int = 0
+            private set
+        fun add(value: Float) {
+            if (size == values.size) values = values.copyOf(values.size * 2)
+            values[size++] = value
+        }
+        fun toArray(): FloatArray = values.copyOf(size)
     }
 
     private fun waveform(data: FloatArray, buckets: Int): FloatArray = FloatArray(buckets) { b ->
