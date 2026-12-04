@@ -2,6 +2,7 @@ package com.maqamstudio.app
 
 import android.app.Activity
 import android.content.Intent
+import androidx.activity.result.contract.ActivityResultContracts
 import android.net.Uri
 import android.media.MediaPlayer
 import android.os.Bundle
@@ -30,6 +31,9 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 class AudioPitchEditorActivity : Activity() {
+    private val openAudioDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) loadSelectedAudio(uri, fromRecorder = false)
+    }
     private var source: Uri? = null
     private var quarterSteps = 0
     private var gainPercent = 100
@@ -90,15 +94,17 @@ class AudioPitchEditorActivity : Activity() {
             }
         })
         root.addView(label("محرر طبقة الصوت", 26f))
-        root.addView(label("استورد WAV PCM 16-bit واضبط الطبقة بنصف أو ربع نغمة.", 15f))
+        root.addView(label("استورد WAV أو MP3 للتحليل والتشغيل؛ معالجة التصدير تدعم WAV PCM 16-bit.", 15f))
         val choose = Button(this).apply {
-            text = "اختيار ملف صوت للتحرير (WAV)"
+            text = "اختيار ملف صوت للتحرير (WAV / MP3)"
             setOnClickListener {
-                val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE); type = "audio/*"
+                try {
+                    openAudioDocument.launch(arrayOf("audio/*"))
+                } catch (e: Exception) {
+                    Toast.makeText(this@AudioPitchEditorActivity,
+                        "تعذر فتح مدير الملفات: ${e.message ?: "خطأ غير معروف"}",
+                        Toast.LENGTH_LONG).show()
                 }
-                @Suppress("DEPRECATION")
-                startActivityForResult(i, 51)
             }
         }
         root.addView(choose)
@@ -422,18 +428,58 @@ class AudioPitchEditorActivity : Activity() {
         playbackHandler.post(playbackTicker)
     }
 
-    @Deprecated("Legacy activity result API used for broad Android compatibility")
+    @Deprecated("Legacy result retained only for the in-app recorder and document export")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode != RESULT_OK || data?.data == null) return
-        if (requestCode == 50 || requestCode == 51) {
-            source = data.data
+        if (resultCode != RESULT_OK) return
+        when (requestCode) {
+            50 -> data?.data?.let { loadSelectedAudio(it, fromRecorder = true) }
+            52 -> {
+                val uri = data?.data ?: return
+                val bytes = outputBytes ?: return
+                Thread {
+                    try {
+                        contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                            ?: throw IllegalStateException("تعذر فتح ملف الحفظ")
+                        runOnUiThread {
+                            Toast.makeText(this, "تم حفظ الملف المعدّل بصيغة WAV", Toast.LENGTH_LONG).show()
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread {
+                            Toast.makeText(this, e.message ?: "فشل الحفظ", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }.start()
+            }
+        }
+    }
+
+    private fun loadSelectedAudio(uri: Uri, fromRecorder: Boolean) {
+        try {
+            // Open the provider stream immediately so invalid or revoked document URIs
+            // are reported here instead of crashing a later playback/analysis action.
+            contentResolver.openInputStream(uri)?.use { stream ->
+                if (stream.read() < 0) throw IllegalStateException("الملف الصوتي فارغ")
+            } ?: throw IllegalStateException("تعذر الوصول إلى الملف المحدد")
+
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+                // Some providers grant temporary access only; keep using the live grant.
+            } catch (_: Exception) {
+                // Non-document URIs (for example, a recorder output) may not be persistable.
+            }
+
+            source = uri
             stopSourcePreview()
+            stopProcessedPreview()
             outputBytes = null
             previewButton.isEnabled = false
             saveButton.isEnabled = false
             sourcePreviewButton.isEnabled = true
-        if (::analyzeButton.isInitialized) analyzeButton.isEnabled = true
+            analyzeButton.isEnabled = true
             timeline.isEnabled = true
             timeline.progress = 0
             positionLabel.text = "00:00 / 00:00"
@@ -442,29 +488,15 @@ class AudioPitchEditorActivity : Activity() {
             maqamPhraseLabel.text = "تحليل الجملة اللحنية: بانتظار التحليل"
             waveform.setLevels(FloatArray(0))
             waveform.setPlaybackProgress(0f)
-            status.text = "جارٍ قراءة الموجة الصوتية…"
-            analyzeButton.isEnabled = true
             analysisLabel.text = "اضغط «تحليل الملف» لاستخراج النوتات والتوقيت من WAV أو MP3."
-            status.text = "تم تحميل الملف. يمكنك تشغيله وسحب المؤشر، أو بدء التحليل.";
-
-            try {
-                contentResolver.takePersistableUriPermission(data.data!!, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: Exception) {}
-            status.text = if (requestCode == 50)
-                "تم تحميل تسجيلك مباشرة من المسجل. اختر مقدار التغيير ثم اضغط معالجة."
-            else "تم اختيار الملف. اختر مقدار التغيير ثم اضغط معالجة."
-        } else if (requestCode == 52) {
-            val uri = data.data!!
-            val bytes = outputBytes ?: return
-            Thread {
-                try {
-                    contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
-                        ?: throw IllegalStateException("تعذر فتح ملف الحفظ")
-                    runOnUiThread { Toast.makeText(this, "تم حفظ الملف المعدّل بصيغة WAV", Toast.LENGTH_LONG).show() }
-                } catch (e: Exception) {
-                    runOnUiThread { Toast.makeText(this, e.message ?: "فشل الحفظ", Toast.LENGTH_LONG).show() }
-                }
-            }.start()
+            status.text = if (fromRecorder) {
+                "تم تحميل التسجيل. يمكنك تشغيله أو بدء التحليل."
+            } else {
+                "تم استيراد الملف بنجاح. يمكنك تشغيله أو بدء التحليل."
+            }
+        } catch (e: Exception) {
+            status.text = "تعذر استيراد الملف: ${e.message ?: "تحقق من صلاحية الملف"}"
+            Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
         }
     }
 
