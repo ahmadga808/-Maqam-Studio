@@ -320,85 +320,189 @@ class MainActivity : Activity() {
         private var voiceRange = "المدى الصوتي: بانتظار نغمات واضحة"
         private var wave = FloatArray(180)
         private var spectrum = FloatArray(64)
-        private val bg = Color.rgb(9, 13, 22)
-        private val panel = Color.rgb(20, 28, 43)
-        private val gold = Color.rgb(214, 168, 95)
-        private val muted = Color.rgb(151, 165, 185)
+        private val bg = Color.rgb(8, 12, 20)
+        private val panel = Color.rgb(19, 27, 41)
+        private val panel2 = Color.rgb(25, 35, 52)
+        private val gold = Color.rgb(222, 177, 105)
+        private val muted = Color.rgb(145, 160, 181)
+        private val white = Color.rgb(245, 247, 251)
+        private val density = resources.displayMetrics.density
+        private var scrollY = 0f
+        private var downY = 0f
+        private var lastY = 0f
+        private var dragging = false
+        private val contentHeight = 1110f
+
         fun update(r: Reading, samples: FloatArray, spectrumData: FloatArray) {
             reading = r
             spectrum = spectrumData
             maqam = MaqamAnalyzer.add(r)
             voiceRange = VoiceRange.add(r)
             wave = FloatArray(180) { i ->
-                val start = i * samples.size / 180
+                val from = i * samples.size / 180
                 var peak = 0f
-                for (j in start until min(samples.size, start + max(1, samples.size / 180))) peak = max(peak, abs(samples[j]))
+                for (j in from until min(samples.size, from + max(1, samples.size / 180))) peak = max(peak, abs(samples[j]))
                 peak
             }
             invalidate()
         }
-        private fun text(c: Canvas, s: String, x: Float, y: Float, size: Float, color: Int, bold: Boolean = false) {
-            p.color = color; p.textSize = size; p.typeface = if (bold) Typeface.create("sans-serif", Typeface.BOLD) else Typeface.create("sans-serif", Typeface.NORMAL)
-            p.textAlign = Paint.Align.RIGHT; c.drawText(s, x, y, p)
+
+        private fun rounded(c: Canvas, left: Float, top: Float, right: Float, bottom: Float, color: Int, radius: Float = 22f) {
+            p.color = color
+            p.style = Paint.Style.FILL
+            c.drawRoundRect(RectF(left, top, right, bottom), radius, radius, p)
         }
-        private fun card(c: Canvas, top: Float, bottom: Float) {
-            p.color = panel; c.drawRoundRect(RectF(24f, top, width-24f, bottom), 24f, 24f, p)
+
+        private fun label(c: Canvas, value: String, x: Float, y: Float, size: Float, color: Int = white, bold: Boolean = false, align: Paint.Align = Paint.Align.RIGHT) {
+            p.color = color
+            p.textSize = size
+            p.textAlign = align
+            p.typeface = Typeface.create(if (bold) "sans-serif" else "sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
+            c.drawText(value, x, y, p)
         }
-        override fun onDraw(c: Canvas) {
-            super.onDraw(c); c.drawColor(bg)
-            val w = width.toFloat()
-            text(c, "مقام ستوديو", w-32, 70f, 29f, Color.WHITE, true)
-            text(c, "MAQAM STUDIO  •  محلّل صوتي", w-32, 103f, 12f, gold)
-            card(c, 130f, 340f)
-            text(c, "النغمة الحالية", w-48, 169f, 14f, muted)
-            p.color = Color.WHITE; p.textSize = 58f; p.typeface = Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.CENTER
-            c.drawText(reading.note, w/2, 244f, p)
-            p.color = gold; p.textSize = 22f; p.textAlign = Paint.Align.CENTER
-            c.drawText(if (reading.hz > 0) "%.1f Hz".format(reading.hz) else "— Hz", w/2, 284f, p)
-            text(c, "انحراف النغمة: ${reading.cents} سنت", w-48, 322f, 13f, muted)
-            card(c, 360f, 550f)
-            text(c, "شكل الموجة الصوتية", w-48, 397f, 16f, Color.WHITE, true)
-            val mid = 455f
-            p.color = Color.rgb(49, 66, 91); p.strokeWidth = 1.5f
-            c.drawLine(48f, mid, w-48, mid, p)
-            p.color = gold; p.strokeWidth = 2.5f; p.strokeCap = Paint.Cap.ROUND
-            val dx = (w-96f)/wave.size
-            for (i in wave.indices) c.drawLine(48f+i*dx, mid-wave[i]*42, 48f+i*dx, mid+wave[i]*42, p)
-            text(c, "الطيف الترددي المباشر FFT", w-48, 520f, 12f, Color.WHITE, true)
-            val specBase = 540f
-            val specWidth = (w - 96f) / spectrum.size
+
+        private fun card(c: Canvas, left: Float, top: Float, right: Float, bottom: Float) {
+            rounded(c, left, top, right, bottom, panel)
+            p.color = Color.argb(34, 222, 177, 105)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 1f
+            c.drawRoundRect(RectF(left, top, right, bottom), 22f, 22f, p)
+            p.style = Paint.Style.FILL
+        }
+
+        private fun logo(c: Canvas, cx: Float, cy: Float) {
             p.color = gold
-            for (i in spectrum.indices) {
-                val bar = spectrum[i] * 30f
-                val left = 48f + i * specWidth
-                c.drawRect(left, specBase - bar, left + max(1f, specWidth - 2f), specBase, p)
-            }
-            card(c, 570f, 770f)
-            text(c, "تحليل الطبقة", w-48, 609f, 16f, Color.WHITE, true)
-            text(c, "الثقة التقريبية: ${(reading.confidence*100).roundToInt()}٪", w-48, 640f, 12f, muted)
-            text(c, voiceRange, w-48, 675f, 12f, gold, true)
-            text(c, "تحليل المقام العربي", w-48, 710f, 13f, Color.WHITE, true)
-            p.color = gold; p.textSize = 14f; p.typeface = Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.RIGHT
-            c.drawText(maqam, w-48, 738f, p)
-            text(c, "تمييز أرباع الأصوات • خطوة 50 سنت", w-48, 758f, 10f, muted)
-            val edit = RectF(40f, height-204f, w-40f, height-132f)
-            p.color = panel
-            c.drawRoundRect(edit, 20f, 20f, p)
-            p.color = Color.WHITE; p.textSize = 16f; p.typeface = Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.CENTER
-            c.drawText("تحميل ملف للتحليل والتحرير • WAV / MP3", w/2, height-160f, p)
-            val b = RectF(40f, height-116f, w-40f, height-48f)
-            p.color = if (recording) Color.rgb(153, 56, 62) else gold
-            c.drawRoundRect(b, 22f, 22f, p)
-            p.color = Color.BLACK; p.textSize = 18f; p.typeface = Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.CENTER
-            c.drawText(if (recording) "إيقاف التحليل الحي" else "ابدأ التحليل بالميكروفون", w/2, height-74f, p)
-            text(c, "الإصدار 0.12.0 • تحليل الجملة اللحنية وتحرير النغمات", w-32, height-20f, 10f, muted)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 2.5f
+            c.drawCircle(cx, cy, 23f, p)
+            c.drawArc(RectF(cx - 14f, cy - 14f, cx + 14f, cy + 14f), 205f, 130f, false, p)
+            p.style = Paint.Style.FILL
+            c.drawCircle(cx - 5f, cy + 6f, 4.5f, p)
+            p.strokeWidth = 3f
+            p.strokeCap = Paint.Cap.ROUND
+            c.drawLine(cx - 1f, cy + 5f, cx + 5f, cy - 13f, p)
+            c.drawLine(cx + 5f, cy - 13f, cx + 14f, cy - 9f, p)
+            p.style = Paint.Style.FILL
         }
-        override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
-            if (event.action == android.view.MotionEvent.ACTION_UP && event.y > height-220f && event.y < height-126f) {
-                context.startActivity(Intent(context, AudioPitchEditorActivity::class.java)); return true
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val c = canvas
+            c.drawColor(bg)
+            c.save()
+            c.scale(density, density)
+            val w = width / density
+            val h = height / density
+            val maxScroll = (contentHeight - h + 18f).coerceAtLeast(0f)
+            scrollY = scrollY.coerceIn(0f, maxScroll)
+            c.translate(0f, -scrollY)
+
+            // Brand header
+            logo(c, w - 48f, 48f)
+            label(c, "مقام ستوديو", w - 84f, 43f, 25f, white, true)
+            label(c, "MAQAM STUDIO  /  AUDIO WORKSPACE", w - 84f, 66f, 9f, gold, true)
+            rounded(c, 24f, 88f, w - 24f, 91f, Color.rgb(39, 49, 65), 2f)
+            rounded(c, 24f, 88f, 24f + (w - 48f) * 0.38f, 91f, gold, 2f)
+
+            // Main pitch display
+            card(c, 20f, 112f, w - 20f, 326f)
+            label(c, "المحلّل الصوتي المباشر", w - 40f, 143f, 14f, muted, true)
+            rounded(c, 36f, 158f, 112f, 181f, Color.rgb(48, 57, 70), 12f)
+            label(c, if (recording) "LIVE" else "READY", 74f, 173f, 10f, if (recording) Color.rgb(255, 115, 111) else gold, true, Paint.Align.CENTER)
+            label(c, "النغمة المكتشفة", w - 40f, 187f, 12f, muted)
+            label(c, reading.note, w / 2f, 253f, 62f, white, true, Paint.Align.CENTER)
+            label(c, if (reading.hz > 0) "%.2f Hz".format(reading.hz) else "— Hz", w / 2f, 286f, 20f, gold, true, Paint.Align.CENTER)
+            val centsText = if (reading.cents > 0) "+${reading.cents}" else "${reading.cents}"
+            label(c, "انحراف النغمة  $centsText سنت", w - 40f, 312f, 11f, muted)
+
+            // Waveform
+            card(c, 20f, 344f, w - 20f, 520f)
+            label(c, "الموجة الصوتية", w - 40f, 377f, 15f, white, true)
+            label(c, "LIVE INPUT", 40f, 377f, 9f, gold, true, Paint.Align.LEFT)
+            val mid = 443f
+            p.color = Color.rgb(48, 61, 80); p.strokeWidth = 1f
+            c.drawLine(40f, mid, w - 40f, mid, p)
+            p.color = gold; p.strokeWidth = 2f; p.strokeCap = Paint.Cap.ROUND
+            val dx = (w - 80f) / wave.size
+            for (i in wave.indices) {
+                val amp = wave[i] * 43f
+                val x = 40f + i * dx
+                c.drawLine(x, mid - amp, x, mid + amp, p)
             }
-            if (event.action == android.view.MotionEvent.ACTION_UP && event.y > height-126f) { onToggle?.invoke(); return true }
+            label(c, "الطيف الترددي  •  FFT", w - 40f, 493f, 11f, muted)
+            val base = 507f
+            val sw = (w - 80f) / spectrum.size
+            p.color = Color.rgb(111, 153, 183)
+            for (i in spectrum.indices) {
+                val bar = spectrum[i] * 25f
+                val x = 40f + i * sw
+                c.drawRoundRect(x, base - bar, x + max(1.2f, sw - 2f), base, 2f, 2f, p)
+            }
+
+            // Vocal analysis
+            card(c, 20f, 538f, w - 20f, 686f)
+            label(c, "تحليل الصوت البشري", w - 40f, 572f, 15f, white, true)
+            label(c, "الثقة في اكتشاف النغمة", w - 40f, 606f, 11f, muted)
+            label(c, "${(reading.confidence * 100).roundToInt()}٪", 48f, 606f, 13f, gold, true, Paint.Align.LEFT)
+            rounded(c, 40f, 618f, w - 40f, 624f, Color.rgb(43, 53, 70), 3f)
+            rounded(c, 40f, 618f, 40f + (w - 80f) * reading.confidence.toFloat().coerceIn(0f, 1f), 624f, gold, 3f)
+            label(c, voiceRange, w - 40f, 657f, 11f, muted)
+
+            // Maqam summary
+            card(c, 20f, 704f, w - 20f, 824f)
+            label(c, "المقام العربي", w - 40f, 738f, 15f, white, true)
+            label(c, maqam, w - 40f, 773f, 14f, gold, true)
+            label(c, "تحليل تقريبي للنغمات المتتابعة • أرباع الصوت 50 سنت", w - 40f, 801f, 9f, muted)
+
+            // Actions
+            label(c, "مساحة العمل", w - 24f, 866f, 15f, white, true)
+            rounded(c, 20f, 884f, w - 20f, 956f, panel2, 17f)
+            label(c, "استيراد ملف صوتي", w - 42f, 915f, 15f, white, true)
+            label(c, "WAV / MP3  •  تحليل وتحرير", w - 42f, 937f, 10f, muted)
+            label(c, "＋", 48f, 927f, 25f, gold, true, Paint.Align.CENTER)
+            rounded(c, 20f, 970f, w - 20f, 1044f, if (recording) Color.rgb(139, 54, 61) else gold, 18f)
+            label(c, if (recording) "إيقاف التحليل المباشر" else "ابدأ التحليل بالميكروفون", w / 2f, 1015f, 15f, if (recording) white else Color.rgb(20, 23, 29), true, Paint.Align.CENTER)
+            label(c, "الإصدار 0.12.0  •  تحليل صوتي محلي", w / 2f, 1080f, 9f, muted, false, Paint.Align.CENTER)
+            c.restore()
+        }
+
+        override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+            val y = event.y / density
+            when (event.action) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    downY = y
+                    lastY = y
+                    dragging = false
+                    return true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val delta = lastY - y
+                    if (kotlin.math.abs(y - downY) > 5f) dragging = true
+                    if (dragging) {
+                        scrollY = (scrollY + delta).coerceIn(0f, (contentHeight - height / density + 18f).coerceAtLeast(0f))
+                        invalidate()
+                    }
+                    lastY = y
+                    return true
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    if (!dragging) {
+                        val contentY = y + scrollY
+                        if (contentY in 884f..956f) {
+                            context.startActivity(Intent(context, AudioPitchEditorActivity::class.java))
+                        } else if (contentY in 970f..1044f) {
+                            onToggle?.invoke()
+                        }
+                        performClick()
+                    }
+                    return true
+                }
+            }
+            return true
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
             return true
         }
     }
-}
