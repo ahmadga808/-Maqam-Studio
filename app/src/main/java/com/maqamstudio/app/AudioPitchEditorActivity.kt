@@ -198,6 +198,77 @@ class AudioPitchEditorActivity : Activity() {
             })
         })
         val correctionSummary = label("لم تُنشأ خريطة تصحيح بعد.", 13f)
+        root.addView(correctionSummary)
+        var activePlan: PitchCorrectionPlanner.Plan? = null
+        var selectedCorrectionIndex = 0
+        val eventChoices = Spinner(this).apply {
+            adapter = ArrayAdapter(this@AudioPitchEditorActivity, android.R.layout.simple_spinner_dropdown_item, mutableListOf("لا توجد أحداث"))
+            isEnabled = false
+        }
+        root.addView(label("اختيار النغمة المراد تعديل هدفها", 14f))
+        root.addView(eventChoices)
+        val manualTargetLabel = label("الهدف اليدوي: —", 14f)
+        root.addView(manualTargetLabel)
+        val manualButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        val lowerQuarter = Button(this).apply { text = "− ربع نغمة" }
+        val raiseQuarter = Button(this).apply { text = "+ ربع نغمة" }
+        manualButtons.addView(lowerQuarter, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        manualButtons.addView(raiseQuarter, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(manualButtons)
+
+        fun showCorrectionPlan(plan: PitchCorrectionPlanner.Plan) {
+            activePlan = plan
+            val choices = plan.corrections.mapIndexed { index, item ->
+                "%02d  %.2fث  %s  →  %d سنت".format(index + 1, item.timeSeconds, item.sourceNote, item.shiftCents)
+            }
+            @Suppress("UNCHECKED_CAST")
+            val adapter = eventChoices.adapter as ArrayAdapter<String>
+            adapter.clear()
+            adapter.addAll(if (choices.isEmpty()) listOf("لا توجد نغمات واضحة") else choices)
+            adapter.notifyDataSetChanged()
+            eventChoices.isEnabled = choices.isNotEmpty()
+            selectedCorrectionIndex = selectedCorrectionIndex.coerceIn(0, (choices.size - 1).coerceAtLeast(0))
+            val first = plan.corrections.getOrNull(selectedCorrectionIndex)
+            manualTargetLabel.text = first?.let {
+                "الهدف: MIDI×2 = ${it.targetQuarterMidi}  •  ${"%.2f".format(it.targetHz)} Hz"
+            } ?: "لا توجد نغمات قابلة للتعديل"
+            val rows = plan.corrections.take(18).joinToString("\n") {
+                it.timeSeconds.toString() + "ث  " + it.sourceNote + " ← " + it.shiftCents +
+                    " سنت  •  " + "%.1f".format(it.targetHz) + " Hz"
+            }
+            correctionSummary.text = "الوضع: " + plan.label + " • أحداث مصححة: " +
+                plan.changedNotes + " من " + plan.corrections.size + "\n" + rows +
+                if (plan.corrections.size > 18) "\n… وبقية الأحداث محفوظة في الخريطة." else ""
+        }
+        eventChoices.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                selectedCorrectionIndex = position
+                val item = activePlan?.corrections?.getOrNull(position)
+                manualTargetLabel.text = item?.let {
+                    "الهدف: MIDI×2 = ${it.targetQuarterMidi}  •  ${"%.2f".format(it.targetHz)} Hz"
+                } ?: "لا توجد نغمات قابلة للتعديل"
+            }
+        }
+        fun changeSelectedTarget(step: Int) {
+            val plan = activePlan ?: run {
+                Toast.makeText(this, "أنشئ خريطة التصحيح أولاً", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val item = plan.corrections.getOrNull(selectedCorrectionIndex) ?: return
+            val updated = PitchCorrectionPlanner.overrideAtTime(
+                plan, item.timeSeconds, item.targetQuarterMidi + step, 0.01
+            )
+            showCorrectionPlan(updated)
+            eventChoices.setSelection(selectedCorrectionIndex)
+            status.text = "تم تعديل هدف النغمة المحددة في الخريطة فقط؛ الملف الصوتي لم يتغير."
+        }
+        lowerQuarter.setOnClickListener { changeSelectedTarget(-1) }
+        raiseQuarter.setOnClickListener { changeSelectedTarget(1) }
+
         root.addView(Button(this).apply {
             text = "إنشاء خريطة التصحيح"
             setOnClickListener {
@@ -232,14 +303,8 @@ class AudioPitchEditorActivity : Activity() {
                             PitchCorrectionPlanner.pitchSetPlan(analyzedFrames, allowed, correctionStrength)
                         }
                     }
-                    val rows = plan.corrections.take(18).joinToString("\n") {
-                        it.timeSeconds.toString() + "ث  " + it.sourceNote + " ← " + it.shiftCents +
-                            " سنت  •  " + "%.1f".format(it.targetHz) + " Hz"
-                    }
-                    correctionSummary.text = "الوضع: " + plan.label + " • أحداث مصححة: " +
-                        plan.changedNotes + " من " + plan.corrections.size + "\n" + rows +
-                        if (plan.corrections.size > 18) "\n… وبقية الأحداث محفوظة في الخريطة." else ""
-                    status.text = "تم إنشاء خريطة التصحيح فقط؛ لم يتغير الملف الصوتي."
+                    showCorrectionPlan(plan)
+                    status.text = "تم إنشاء الخريطة. اختر حدثاً وعدّل هدفه بربع نغمة؛ الملف الأصلي لم يتغير."
                 } catch (e: Exception) {
                     correctionSummary.text = "تعذر إنشاء الخريطة: " + (e.message ?: "تحقق من المدخلات")
                 }
