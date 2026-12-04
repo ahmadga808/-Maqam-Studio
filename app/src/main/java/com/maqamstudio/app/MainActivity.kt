@@ -385,13 +385,13 @@ class MainActivity : Activity() {
             p.color = panel
             c.drawRoundRect(edit, 20f, 20f, p)
             p.color = Color.WHITE; p.textSize = 16f; p.typeface = Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.CENTER
-            c.drawText("محرر طبقة الصوت • استيراد WAV", w/2, height-160f, p)
+            c.drawText("تحميل ملف للتحليل والتحرير • WAV", w/2, height-160f, p)
             val b = RectF(40f, height-116f, w-40f, height-48f)
             p.color = if (recording) Color.rgb(153, 56, 62) else gold
             c.drawRoundRect(b, 22f, 22f, p)
             p.color = Color.BLACK; p.textSize = 18f; p.typeface = Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.CENTER
             c.drawText(if (recording) "إيقاف التحليل الحي" else "ابدأ التحليل بالميكروفون", w/2, height-74f, p)
-            text(c, "الإصدار 0.8 • تسجيل صوتي ممتد دون تحميله كاملاً في الذاكرة", w-32, height-20f, 10f, muted)
+            text(c, "الإصدار 0.9 • خط زمني للتقديم والإرجاع وأدوات التحرير", w-32, height-20f, 10f, muted)
         }
         override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
             if (event.action == android.view.MotionEvent.ACTION_UP && event.y > height-220f && event.y < height-126f) {
