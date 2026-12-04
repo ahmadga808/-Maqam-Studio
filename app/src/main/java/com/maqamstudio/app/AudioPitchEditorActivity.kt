@@ -6,6 +6,10 @@ import android.net.Uri
 import android.media.MediaPlayer
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Color
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -24,6 +28,7 @@ class AudioPitchEditorActivity : Activity() {
     private var outputBytes: ByteArray? = null
     private lateinit var status: TextView
     private lateinit var amount: TextView
+    private lateinit var waveform: WaveformView
     private lateinit var sourcePreviewButton: Button
     private var sourcePlayer: MediaPlayer? = null
     private lateinit var previewButton: Button
@@ -71,6 +76,8 @@ class AudioPitchEditorActivity : Activity() {
         root.addView(sourcePreviewButton)
         status = label("لم يتم اختيار ملف", 14f)
         root.addView(status)
+        waveform = WaveformView()
+        root.addView(waveform, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 150))
         amount = label("التغيير: 0 نصف نغمة", 18f)
         root.addView(amount)
         val seek = SeekBar(this).apply {
@@ -118,6 +125,21 @@ class AudioPitchEditorActivity : Activity() {
             previewButton.isEnabled = false
             saveButton.isEnabled = false
             sourcePreviewButton.isEnabled = true
+            waveform.setLevels(FloatArray(0))
+            status.text = "جارٍ قراءة الموجة الصوتية…"
+            Thread {
+                try {
+                    val waveBytes = contentResolver.openInputStream(data.data!!)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("تعذر قراءة الملف")
+                    val levels = WavPitch.waveform(waveBytes, 180)
+                    runOnUiThread {
+                        waveform.setLevels(levels)
+                        status.text = "تم تحميل الملف وعرض موجته. اختر مقدار التغيير ثم اضغط معالجة."
+                    }
+                } catch (e: Exception) {
+                    runOnUiThread { status.text = "تعذر عرض الموجة: " + (e.message ?: "صيغة غير مدعومة") }
+                }
+            }.start()
             try {
                 contentResolver.takePersistableUriPermission(data.data!!, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: Exception) {}
@@ -247,7 +269,86 @@ class AudioPitchEditorActivity : Activity() {
         super.onDestroy()
     }
 
+    private inner class WaveformView : View(this@AudioPitchEditorActivity) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var levels = FloatArray(0)
+        fun setLevels(values: FloatArray) { levels = values; invalidate() }
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            canvas.drawColor(Color.rgb(20, 28, 43))
+            val center = height / 2f
+            paint.color = Color.rgb(65, 82, 108)
+            paint.strokeWidth = 1f
+            canvas.drawLine(12f, center, width - 12f, center, paint)
+            paint.color = Color.rgb(214, 168, 95)
+            paint.strokeWidth = 2.2f
+            paint.strokeCap = Paint.Cap.ROUND
+            if (levels.isEmpty()) {
+                paint.textSize = 13f
+                paint.textAlign = Paint.Align.CENTER
+                canvas.drawText("ستظهر الموجة الصوتية هنا بعد اختيار الملف", width / 2f, center + 5f, paint)
+                return
+            }
+            val step = (width - 24f) / levels.size
+            for (i in levels.indices) {
+                val amp = levels[i] * (height * 0.43f)
+                val x = 12f + i * step
+                canvas.drawLine(x, center - amp, x, center + amp, paint)
+            }
+        }
+    }
+
     private object WavPitch {
+        fun waveform(input: ByteArray, buckets: Int): FloatArray {
+            require(input.size >= 44 && String(input, 0, 4) == "RIFF" && String(input, 8, 4) == "WAVE") {
+                "الملف ليس WAV صالحاً"
+            }
+            val b = ByteBuffer.wrap(input).order(ByteOrder.LITTLE_ENDIAN)
+            var pos = 12
+            var channels = 0
+            var bits = 0
+            var format = 0
+            var dataStart = -1
+            var dataSize = 0
+            while (pos + 8 <= input.size) {
+                val id = String(input, pos, 4)
+                val size = b.getInt(pos + 4).coerceAtLeast(0)
+                val start = pos + 8
+                if (start.toLong() + size > input.size) break
+                if (id == "fmt " && size >= 16) {
+                    format = b.getShort(start).toInt() and 0xffff
+                    channels = b.getShort(start + 2).toInt() and 0xffff
+                    bits = b.getShort(start + 14).toInt() and 0xffff
+                } else if (id == "data") {
+                    dataStart = start
+                    dataSize = size
+                    break
+                }
+                pos = start + size + (size and 1)
+            }
+            require(format == 1 && bits == 16 && channels in 1..2 && dataStart >= 0) {
+                "عرض الموجة يدعم WAV PCM ‏16-bit أحادي أو ثنائي القناة"
+            }
+            val frameBytes = channels * 2
+            val frames = dataSize / frameBytes
+            require(frames > 0) { "الملف الصوتي فارغ" }
+            val src = ByteBuffer.wrap(input).order(ByteOrder.LITTLE_ENDIAN)
+            return FloatArray(buckets) { bucket ->
+                val from = bucket.toLong() * frames / buckets
+                val until = ((bucket + 1L) * frames / buckets).coerceAtLeast(from + 1)
+                var peak = 0
+                var i = from
+                while (i < until && i < frames) {
+                    for (ch in 0 until channels) {
+                        val sample = src.getShort(dataStart + i.toInt() * frameBytes + ch * 2).toInt()
+                        peak = maxOf(peak, kotlin.math.abs(sample))
+                    }
+                    i++
+                }
+                peak / 32768f
+            }
+        }
+
         fun process(input: ByteArray, shift: Int): ByteArray {
             require(input.size >= 44 && String(input, 0, 4) == "RIFF" && String(input, 8, 4) == "WAVE") {
                 "الملف ليس WAV صالحاً"
