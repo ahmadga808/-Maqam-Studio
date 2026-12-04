@@ -27,6 +27,8 @@ import kotlin.math.roundToInt
 class AudioPitchEditorActivity : Activity() {
     private var source: Uri? = null
     private var quarterSteps = 0
+    private var gainPercent = 100
+    private lateinit var gainAmount: TextView
     private var outputBytes: ByteArray? = null
     private lateinit var status: TextView
     private lateinit var amount: TextView
@@ -156,6 +158,21 @@ class AudioPitchEditorActivity : Activity() {
             })
         }
         root.addView(seek)
+        gainAmount = label("مستوى الصوت: 100٪", 17f)
+        root.addView(gainAmount)
+        val gainSeek = SeekBar(this).apply {
+            max = 200
+            progress = 100
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    gainPercent = value
+                    gainAmount.text = "مستوى الصوت: ${value}٪"
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
+                override fun onStopTrackingTouch(bar: SeekBar?) {}
+            })
+        }
+        root.addView(gainSeek)
         root.addView(label("ملاحظة: هذه النسخة تغيّر الطبقة بخطوات 50 سنت عبر إعادة أخذ العينات، ولذلك تتغير سرعة ومدة الملف أيضاً. تمديد الزمن دون تغيير السرعة سيضاف في مرحلة لاحقة.", 13f))
         val process = Button(this).apply {
             text = "معالجة الصوت"
@@ -280,7 +297,7 @@ class AudioPitchEditorActivity : Activity() {
             try {
                 val raw = contentResolver.openInputStream(input)?.use { it.readBytes() }
                     ?: throw IllegalStateException("تعذر قراءة الملف")
-                val processed = WavPitch.process(raw, quarterSteps)
+                val processed = WavPitch.process(raw, quarterSteps, gainPercent)
                 outputBytes = processed
                 runOnUiThread {
                     previewButton.isEnabled = true
@@ -482,7 +499,7 @@ class AudioPitchEditorActivity : Activity() {
             }
         }
 
-        fun process(input: ByteArray, shift: Int): ByteArray {
+        fun process(input: ByteArray, shift: Int, gainPercent: Int): ByteArray {
             require(input.size >= 44 && String(input, 0, 4) == "RIFF" && String(input, 8, 4) == "WAVE") {
                 "الملف ليس WAV صالحاً"
             }
@@ -525,7 +542,8 @@ class AudioPitchEditorActivity : Activity() {
                 for (ch in 0 until channels) {
                     val a = src.getShort(dataStart + left * frameBytes + ch * 2).toInt()
                     val z = src.getShort(dataStart + right * frameBytes + ch * 2).toInt()
-                    val value = (a + (z - a) * fraction).roundToInt().coerceIn(-32768, 32767)
+                    val shifted = a + (z - a) * fraction
+                    val value = (shifted * (gainPercent.coerceIn(0, 200) / 100.0)).roundToInt().coerceIn(-32768, 32767)
                     dst.putShort(value.toShort())
                 }
             }
