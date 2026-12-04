@@ -24,6 +24,8 @@ class AudioPitchEditorActivity : Activity() {
     private var outputBytes: ByteArray? = null
     private lateinit var status: TextView
     private lateinit var amount: TextView
+    private lateinit var sourcePreviewButton: Button
+    private var sourcePlayer: MediaPlayer? = null
     private lateinit var previewButton: Button
     private lateinit var saveButton: Button
     private var previewPlayer: MediaPlayer? = null
@@ -61,6 +63,12 @@ class AudioPitchEditorActivity : Activity() {
             }
         }
         root.addView(choose)
+        sourcePreviewButton = Button(this).apply {
+            text = "▶ الاستماع إلى الصوت الأصلي"
+            isEnabled = false
+            setOnClickListener { playSourcePreview() }
+        }
+        root.addView(sourcePreviewButton)
         status = label("لم يتم اختيار ملف", 14f)
         root.addView(status)
         amount = label("التغيير: 0 نصف نغمة", 18f)
@@ -105,6 +113,11 @@ class AudioPitchEditorActivity : Activity() {
         if (resultCode != RESULT_OK || data?.data == null) return
         if (requestCode == 50 || requestCode == 51) {
             source = data.data
+            stopSourcePreview()
+            outputBytes = null
+            previewButton.isEnabled = false
+            saveButton.isEnabled = false
+            sourcePreviewButton.isEnabled = true
             try {
                 contentResolver.takePersistableUriPermission(data.data!!, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: Exception) {}
@@ -152,6 +165,39 @@ class AudioPitchEditorActivity : Activity() {
         }.start()
     }
 
+    private fun playSourcePreview() {
+        val uri = source ?: return
+        if (sourcePlayer?.isPlaying == true) { stopSourcePreview(); return }
+        try {
+            stopSourcePreview()
+            sourcePlayer = MediaPlayer().apply {
+                setOnPreparedListener {
+                    it.start()
+                    sourcePreviewButton.text = "■ إيقاف الصوت الأصلي"
+                    status.text = "تشغيل الصوت الأصلي…"
+                }
+                setOnCompletionListener { stopSourcePreview() }
+                setOnErrorListener { _, _, _ ->
+                    stopSourcePreview()
+                    status.text = "تعذر تشغيل هذا الملف الصوتي"
+                    true
+                }
+                setDataSource(this@AudioPitchEditorActivity, uri)
+                prepareAsync()
+            }
+        } catch (e: Exception) {
+            stopSourcePreview()
+            status.text = "تعذر تشغيل الصوت: " + (e.message ?: "خطأ غير معروف")
+        }
+    }
+
+    private fun stopSourcePreview() {
+        try { sourcePlayer?.stop() } catch (_: Exception) {}
+        try { sourcePlayer?.release() } catch (_: Exception) {}
+        sourcePlayer = null
+        if (::sourcePreviewButton.isInitialized) sourcePreviewButton.text = "▶ الاستماع إلى الصوت الأصلي"
+    }
+
     private fun playProcessedPreview() {
         if (previewPlayer?.isPlaying == true) { stopProcessedPreview(); return }
         try {
@@ -196,6 +242,7 @@ class AudioPitchEditorActivity : Activity() {
     }
 
     override fun onDestroy() {
+        stopSourcePreview()
         stopProcessedPreview()
         super.onDestroy()
     }
