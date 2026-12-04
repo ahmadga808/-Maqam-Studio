@@ -610,7 +610,7 @@ class AudioPitchEditorActivity : Activity() {
                     val mixed = compressed * (1.0 - room) + echo * room
                     val limited = kotlin.math.tanh(mixed * 1.12) / kotlin.math.tanh(1.12)
                     val index = i * channels + ch
-                    effected[index] = limited
+                    effected[index] = limited.toFloat()
                     peak = maxOf(peak, kotlin.math.abs(limited))
                 }
                 delayIndex++
