@@ -2,6 +2,7 @@ package com.maqamstudio.app
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -232,15 +233,23 @@ class MainActivity : Activity() {
             p.color = gold; p.textSize = 15f; p.typeface = Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.RIGHT
             c.drawText(maqam, w-48, 690f, p)
             text(c, "تمييز أرباع الأصوات • خطوة 50 سنت", w-48, 710f, 10f, muted)
+            val edit = RectF(40f, height-204f, w-40f, height-132f)
+            p.color = panel
+            c.drawRoundRect(edit, 20f, 20f, p)
+            p.color = Color.WHITE; p.textSize = 16f; p.typeface = Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.CENTER
+            c.drawText("محرر طبقة الصوت • استيراد WAV", w/2, height-160f, p)
             val b = RectF(40f, height-116f, w-40f, height-48f)
             p.color = if (recording) Color.rgb(153, 56, 62) else gold
             c.drawRoundRect(b, 22f, 22f, p)
             p.color = Color.BLACK; p.textSize = 18f; p.typeface = Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.CENTER
             c.drawText(if (recording) "إيقاف التحليل الحي" else "ابدأ التحليل بالميكروفون", w/2, height-74f, p)
-            text(c, "الإصدار 0.2 • المقامات وأرباع الأصوات", w-32, height-20f, 10f, muted)
+            text(c, "الإصدار 0.3 • محرر طبقة الصوت والمقامات", w-32, height-20f, 10f, muted)
         }
         override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
-            if (event.action == android.view.MotionEvent.ACTION_UP && event.y > height-140f) { onToggle?.invoke(); return true }
+            if (event.action == android.view.MotionEvent.ACTION_UP && event.y > height-220f && event.y < height-126f) {
+                context.startActivity(Intent(context, AudioPitchEditorActivity::class.java)); return true
+            }
+            if (event.action == android.view.MotionEvent.ACTION_UP && event.y > height-126f) { onToggle?.invoke(); return true }
             return true
         }
     }
