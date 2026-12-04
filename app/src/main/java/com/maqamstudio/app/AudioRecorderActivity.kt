@@ -140,7 +140,13 @@ class AudioRecorderActivity : Activity() {
             try {
                 contentResolver.openOutputStream(data.data!!)?.use { it.write(bytes) }
                     ?: throw IllegalStateException("تعذر فتح ملف الحفظ")
-                Toast.makeText(this, "تم حفظ تسجيل WAV", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "تم حفظ تسجيل WAV وتحميله في المحرر", Toast.LENGTH_LONG).show()
+                val result = Intent().apply {
+                    setData(data.data)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                setResult(RESULT_OK, result)
+                finish()
             } catch (e: Exception) {
                 Toast.makeText(this, e.message ?: "فشل الحفظ", Toast.LENGTH_LONG).show()
             }
