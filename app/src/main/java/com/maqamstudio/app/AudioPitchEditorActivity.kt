@@ -38,7 +38,10 @@ class AudioPitchEditorActivity : Activity() {
         root.addView(label("استوديو التسجيل", 24f))
         root.addView(Button(this).apply {
             text = "فتح مسجل الصوت"
-            setOnClickListener { startActivity(Intent(this@AudioPitchEditorActivity, AudioRecorderActivity::class.java)) }
+            setOnClickListener {
+                @Suppress("DEPRECATION")
+                startActivityForResult(Intent(this@AudioPitchEditorActivity, AudioRecorderActivity::class.java), 50)
+            }
         })
         root.addView(label("محرر طبقة الصوت", 26f))
         root.addView(label("استورد ملف WAV بصيغة PCM 16-bit، ثم غيّر طبقة الصوت.", 15f))
@@ -46,7 +49,7 @@ class AudioPitchEditorActivity : Activity() {
             text = "اختيار ملف صوت WAV"
             setOnClickListener {
                 val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE); type = "audio/wav"
+                    addCategory(Intent.CATEGORY_OPENABLE); type = "audio/*"
                 }
                 @Suppress("DEPRECATION")
                 startActivityForResult(i, 51)
@@ -83,9 +86,14 @@ class AudioPitchEditorActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK || data?.data == null) return
-        if (requestCode == 51) {
+        if (requestCode == 50 || requestCode == 51) {
             source = data.data
-            status.text = "تم اختيار الملف. اختر مقدار التغيير ثم اضغط معالجة."
+            try {
+                contentResolver.takePersistableUriPermission(data.data!!, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {}
+            status.text = if (requestCode == 50)
+                "تم تحميل تسجيلك مباشرة من المسجل. اختر مقدار التغيير ثم اضغط معالجة."
+            else "تم اختيار الملف. اختر مقدار التغيير ثم اضغط معالجة."
         } else if (requestCode == 52) {
             val uri = data.data!!
             val bytes = outputBytes ?: return
