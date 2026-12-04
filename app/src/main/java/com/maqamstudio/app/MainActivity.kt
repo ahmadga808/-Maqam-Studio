@@ -506,3 +506,4 @@ class MainActivity : Activity() {
             return true
         }
     }
+}
