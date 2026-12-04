@@ -7,7 +7,7 @@ import kotlin.math.*
  * a duration-preserving DSP renderer must consume the returned targets.
  */
 object PitchCorrectionPlanner {
-    enum class Mode { SCALE_SNAP, TIMED_MELODY }
+    enum class Mode { SCALE_SNAP, TIMED_MELODY, CUSTOM_PITCH_SET }
 
     data class TimedTarget(
         val startSeconds: Double,
@@ -111,7 +111,43 @@ object PitchCorrectionPlanner {
             val nearest = candidates.minByOrNull { abs(it - source) }!!
             correction(frame, (source + (nearest - source) * strength).roundToInt())
         }
-        return Plan(Mode.SCALE_SNAP, "مجموعة طبقات مخصصة", plan, plan.count { it.shiftCents != 0 })
+        return Plan(Mode.CUSTOM_PITCH_SET, "مجموعة طبقات مخصصة", plan, plan.count { it.shiftCents != 0 })
+    }
+
+    /**
+     * Replaces the target of the closest planned note event. The target is an
+     * absolute MIDI pitch in quarter-semitone steps (MIDI * 2), not a class.
+     * Returns the original plan unchanged when no event is within tolerance.
+     */
+    fun overrideAtTime(
+        plan: Plan,
+        timeSeconds: Double,
+        targetQuarterMidi: Int,
+        toleranceSeconds: Double = 0.25
+    ): Plan {
+        require(timeSeconds >= 0.0 && toleranceSeconds >= 0.0) {
+            "الوقت وهامش المطابقة يجب أن يكونا غير سالبين"
+        }
+        if (plan.corrections.isEmpty()) return plan
+        val index = plan.corrections.indices.minByOrNull {
+            abs(plan.corrections[it].timeSeconds - timeSeconds)
+        } ?: return plan
+        val selected = plan.corrections[index]
+        if (abs(selected.timeSeconds - timeSeconds) > toleranceSeconds) return plan
+
+        val targetHz = 440.0 * 2.0.pow(((targetQuarterMidi / 2.0) - 69.0) / 12.0)
+        val sourceMidi = midiFromHz(selected.sourceHz)
+        val shiftCents = (((targetQuarterMidi / 2.0) - sourceMidi) * 100.0).roundToInt()
+        val updated = selected.copy(
+            targetQuarterMidi = targetQuarterMidi,
+            targetHz = targetHz,
+            shiftCents = shiftCents
+        )
+        val corrections = plan.corrections.toMutableList().also { it[index] = updated }
+        return plan.copy(
+            corrections = corrections,
+            changedNotes = corrections.count { it.shiftCents != 0 }
+        )
     }
 
     private fun correction(frame: AudioFileAnalyzer.NoteFrame, targetQuarterMidi: Int): Correction {
