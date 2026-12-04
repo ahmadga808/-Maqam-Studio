@@ -118,8 +118,10 @@ class AudioPitchEditorActivity : Activity() {
             max = 48; progress = 24
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar?, value: Int, user: Boolean) {
-                    semitones = value - 12
-                    amount.text = "التغيير: ${if (semitones > 0) "+" else ""}$semitones نصف نغمة"
+                    quarterSteps = value - 24
+                    val cents = quarterSteps * 50
+                    val sign = if (cents > 0) "+" else ""
+                    amount.text = "التغيير: ${sign}${cents} سنت"
                 }
                 override fun onStartTrackingTouch(s: SeekBar?) {}
                 override fun onStopTrackingTouch(s: SeekBar?) {}
