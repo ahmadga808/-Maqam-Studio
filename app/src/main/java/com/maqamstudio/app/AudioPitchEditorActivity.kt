@@ -13,6 +13,9 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Color
 import android.widget.Button
+import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.Spinner
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -146,6 +149,103 @@ class AudioPitchEditorActivity : Activity() {
         root.addView(analysisLabel)
         waveform = WaveformView()
         root.addView(waveform, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 150))
+
+        root.addView(label("تصحيح النغمات الذكي — خريطة التصحيح", 21f))
+        root.addView(label("أنشئ أهدافاً نغمية مرتبطة بكل نغمة مكتشفة. هذه المرحلة تعرض الخريطة ولا تطبقها على الصوت بعد.", 13f))
+        val correctionModes = listOf("حسب المقام", "حسب لحن متسلسل زمنياً", "حسب مجموعة طبقات")
+        val correctionMode = Spinner(this).apply {
+            adapter = ArrayAdapter(this@AudioPitchEditorActivity, android.R.layout.simple_spinner_dropdown_item, correctionModes)
+        }
+        root.addView(correctionMode)
+        val maqams = listOf("بيات", "راست", "حجاز", "صبا", "نهاوند", "كرد", "عجم", "سيكاه", "حجازكار", "نكريز")
+        val maqamChoice = Spinner(this).apply {
+            adapter = ArrayAdapter(this@AudioPitchEditorActivity, android.R.layout.simple_spinner_dropdown_item, maqams)
+        }
+        root.addView(label("المقام المستهدف", 14f))
+        root.addView(maqamChoice)
+        val tonicInput = EditText(this).apply {
+            setSingleLine(true); setText("0"); setTextColor(Color.WHITE); hint = "درجة الأساس 0–23"
+            setHintTextColor(0xFF9AA7B8.toInt())
+        }
+        root.addView(label("درجة الأساس (خطوات ربع النغمة: 0–23)", 13f))
+        root.addView(tonicInput)
+        val timedInput = EditText(this).apply {
+            setText("0-1:138;1-2:140")
+            setTextColor(Color.WHITE); setHintTextColor(0xFF9AA7B8.toInt())
+            hint = "بداية-نهاية:قيمة MIDI×2; ..."
+        }
+        root.addView(label("اللحن المرجعي: ثانية البداية-ثانية النهاية:قيمة النغمة×2", 13f))
+        root.addView(timedInput)
+        val pitchSetInput = EditText(this).apply {
+            setSingleLine(true); setText("0,4,8,10,14,18,22")
+            setTextColor(Color.WHITE); setHintTextColor(0xFF9AA7B8.toInt())
+            hint = "قيم مسموحة بين 0 و23 مفصولة بفواصل"
+        }
+        root.addView(label("مجموعة الطبقات المسموحة (0–23)", 13f))
+        root.addView(pitchSetInput)
+        val correctionStrengthLabel = label("قوة التصحيح: 100٪", 14f)
+        root.addView(correctionStrengthLabel)
+        var correctionStrength = 100
+        root.addView(SeekBar(this).apply {
+            max = 100; progress = 100
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    correctionStrength = value
+                    correctionStrengthLabel.text = "قوة التصحيح: " + value + "٪"
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
+                override fun onStopTrackingTouch(bar: SeekBar?) {}
+            })
+        })
+        val correctionSummary = label("لم تُنشأ خريطة تصحيح بعد.", 13f)
+        root.addView(Button(this).apply {
+            text = "إنشاء خريطة التصحيح"
+            setOnClickListener {
+                if (analyzedFrames.isEmpty()) {
+                    Toast.makeText(this@AudioPitchEditorActivity, "حلّل الملف أولاً لاستخراج النغمات", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                try {
+                    val plan = when (correctionMode.selectedItemPosition) {
+                        0 -> PitchCorrectionPlanner.scalePlan(
+                            analyzedFrames,
+                            maqamChoice.selectedItem.toString(),
+                            tonicInput.text.toString().toInt(),
+                            correctionStrength
+                        )
+                        1 -> {
+                            val targets = timedInput.text.toString().split(";").filter { it.isNotBlank() }.map { token ->
+                                val parts = token.trim().split(":")
+                                require(parts.size == 2) { "صيغة اللحن: بداية-نهاية:قيمة النغمة×2" }
+                                val range = parts[0].split("-")
+                                require(range.size == 2) { "صيغة الزمن غير صحيحة" }
+                                PitchCorrectionPlanner.TimedTarget(
+                                    range[0].trim().toDouble(),
+                                    range[1].trim().toDouble(),
+                                    parts[1].trim().toInt()
+                                )
+                            }
+                            PitchCorrectionPlanner.timedMelodyPlan(analyzedFrames, targets, correctionStrength)
+                        }
+                        else -> {
+                            val allowed = pitchSetInput.text.toString().split(",").map { it.trim().toInt() }.toSet()
+                            PitchCorrectionPlanner.pitchSetPlan(analyzedFrames, allowed, correctionStrength)
+                        }
+                    }
+                    val rows = plan.corrections.take(18).joinToString("\n") {
+                        it.timeSeconds.toString() + "ث  " + it.sourceNote + " ← " + it.shiftCents +
+                            " سنت  •  " + "%.1f".format(it.targetHz) + " Hz"
+                    }
+                    correctionSummary.text = "الوضع: " + plan.label + " • أحداث مصححة: " +
+                        plan.changedNotes + " من " + plan.corrections.size + "\n" + rows +
+                        if (plan.corrections.size > 18) "\n… وبقية الأحداث محفوظة في الخريطة." else ""
+                    status.text = "تم إنشاء خريطة التصحيح فقط؛ لم يتغير الملف الصوتي."
+                } catch (e: Exception) {
+                    correctionSummary.text = "تعذر إنشاء الخريطة: " + (e.message ?: "تحقق من المدخلات")
+                }
+            }
+        })
+        root.addView(correctionSummary)
         amount = label("التغيير: 0 نصف نغمة", 18f)
         root.addView(amount)
         val seek = SeekBar(this).apply {
