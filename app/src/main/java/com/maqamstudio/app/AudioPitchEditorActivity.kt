@@ -240,8 +240,7 @@ class AudioPitchEditorActivity : Activity() {
                     analyzedFrames = notes
                     updateCurrentNote(sourcePlayer?.currentPosition ?: timeline.progress)
                     val phrase = MaqamPhraseAnalyzer.analyze(notes)
-                    maqamPhraseLabel.text = "المقام المرجّح: ${phrase.name} على ${phrase.tonic} • ثقة ${phrase.confidence}% • ${phrase.noteCount} أحداث نغمية
-${phrase.message}"
+                    maqamPhraseLabel.text = "المقام المرجّح: ${phrase.name} على ${phrase.tonic} • ثقة ${phrase.confidence}% • ${phrase.noteCount} أحداث نغمية\n${phrase.message}"
                     val summary = if (notes.isEmpty()) "لم تُكتشف نغمات واضحة؛ جرّب تسجيلاً أنقى."
                     else notes.take(24).joinToString("  •  ") {
                         "${timeLabel((it.timeSeconds * 1000).toInt())} ${it.note} ${"%.1f".format(it.hz)}Hz"
