@@ -34,6 +34,9 @@ class AudioPitchEditorActivity : Activity() {
     private lateinit var timeline: SeekBar
     private lateinit var positionLabel: TextView
     private lateinit var analysisLabel: TextView
+    private lateinit var currentNoteLabel: TextView
+    private lateinit var maqamPhraseLabel: TextView
+    private var analyzedFrames: List<AudioFileAnalyzer.NoteFrame> = emptyList()
     private lateinit var analyzeButton: Button
     private val playbackHandler = Handler(Looper.getMainLooper())
     private val playbackTicker = object : Runnable {
@@ -44,6 +47,7 @@ class AudioPitchEditorActivity : Activity() {
                 timeline.max = duration
                 timeline.progress = player.currentPosition.coerceAtMost(duration)
                 positionLabel.text = "${timeLabel(player.currentPosition)} / ${timeLabel(duration)}"
+                updateCurrentNote(player.currentPosition)
             }
             playbackHandler.postDelayed(this, 250)
         }
@@ -101,15 +105,24 @@ class AudioPitchEditorActivity : Activity() {
             isEnabled = false
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
-                    if (fromUser) positionLabel.text = "${timeLabel(value)} / ${timeLabel(sourcePlayer?.duration ?: 0)}"
+                    if (fromUser) {
+                    positionLabel.text = "${timeLabel(value)} / ${timeLabel(sourcePlayer?.duration ?: 0)}"
+                    updateCurrentNote(value)
+                }
                 }
                 override fun onStartTrackingTouch(bar: SeekBar?) {}
                 override fun onStopTrackingTouch(bar: SeekBar?) {
-                    sourcePlayer?.seekTo(bar?.progress ?: 0)
+                    val target = bar?.progress ?: 0
+                    sourcePlayer?.seekTo(target)
+                    updateCurrentNote(target)
                 }
             })
         }
         root.addView(timeline)
+        currentNoteLabel = label("النغمة عند المؤشر: —", 20f)
+        root.addView(currentNoteLabel)
+        maqamPhraseLabel = label("تحليل الجملة اللحنية: بانتظار التحليل", 14f)
+        root.addView(maqamPhraseLabel)
         status = label("لم يتم اختيار ملف", 14f)
         root.addView(status)
         analyzeButton = Button(this).apply {
@@ -176,6 +189,9 @@ class AudioPitchEditorActivity : Activity() {
             timeline.isEnabled = true
             timeline.progress = 0
             positionLabel.text = "00:00 / 00:00"
+            analyzedFrames = emptyList()
+            currentNoteLabel.text = "النغمة عند المؤشر: —"
+            maqamPhraseLabel.text = "تحليل الجملة اللحنية: بانتظار التحليل"
             waveform.setLevels(FloatArray(0))
             status.text = "جارٍ قراءة الموجة الصوتية…"
             analyzeButton.isEnabled = true
@@ -214,6 +230,11 @@ class AudioPitchEditorActivity : Activity() {
                 runOnUiThread {
                     waveform.setLevels(result.waveform)
                     val notes = result.frames
+                    analyzedFrames = notes
+                    updateCurrentNote(sourcePlayer?.currentPosition ?: timeline.progress)
+                    val phrase = MaqamPhraseAnalyzer.analyze(notes)
+                    maqamPhraseLabel.text = "المقام المرجّح: ${phrase.name} على ${phrase.tonic} • ثقة ${phrase.confidence}% • ${phrase.noteCount} أحداث نغمية
+${phrase.message}"
                     val summary = if (notes.isEmpty()) "لم تُكتشف نغمات واضحة؛ جرّب تسجيلاً أنقى."
                     else notes.take(24).joinToString("  •  ") {
                         "${timeLabel((it.timeSeconds * 1000).toInt())} ${it.note} ${"%.1f".format(it.hz)}Hz"
@@ -229,6 +250,17 @@ class AudioPitchEditorActivity : Activity() {
                 }
             }
         }.start()
+    }
+
+    private fun updateCurrentNote(milliseconds: Int) {
+        if (!::currentNoteLabel.isInitialized || analyzedFrames.isEmpty()) return
+        val seconds = milliseconds.coerceAtLeast(0) / 1000.0
+        val frame = analyzedFrames.minByOrNull { kotlin.math.abs(it.timeSeconds - seconds) }
+        currentNoteLabel.text = if (frame == null || kotlin.math.abs(frame.timeSeconds - seconds) > 1.2) {
+            "النغمة عند المؤشر: لا توجد نغمة واضحة"
+        } else {
+            "${frame.note}  •  ${"%.1f".format(frame.hz)} Hz  •  ${frame.cents} سنت"
+        }
     }
 
     private fun prepareExport() {
