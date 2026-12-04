@@ -48,6 +48,7 @@ class AudioPitchEditorActivity : Activity() {
                 timeline.progress = player.currentPosition.coerceAtMost(duration)
                 positionLabel.text = "${timeLabel(player.currentPosition)} / ${timeLabel(duration)}"
                 updateCurrentNote(player.currentPosition)
+                waveform.setPlaybackProgress(player.currentPosition.toFloat() / duration)
             }
             playbackHandler.postDelayed(this, 250)
         }
@@ -108,6 +109,8 @@ class AudioPitchEditorActivity : Activity() {
                     if (fromUser) {
                     positionLabel.text = "${timeLabel(value)} / ${timeLabel(sourcePlayer?.duration ?: 0)}"
                     updateCurrentNote(value)
+                    val duration = sourcePlayer?.duration ?: 0
+                    waveform.setPlaybackProgress(if (duration > 0) value.toFloat() / duration else 0f)
                 }
                 }
                 override fun onStartTrackingTouch(bar: SeekBar?) {}
@@ -115,6 +118,8 @@ class AudioPitchEditorActivity : Activity() {
                     val target = bar?.progress ?: 0
                     sourcePlayer?.seekTo(target)
                     updateCurrentNote(target)
+                    val duration = sourcePlayer?.duration ?: 0
+                    waveform.setPlaybackProgress(if (duration > 0) target.toFloat() / duration else 0f)
                 }
             })
         }
@@ -193,6 +198,7 @@ class AudioPitchEditorActivity : Activity() {
             currentNoteLabel.text = "النغمة عند المؤشر: —"
             maqamPhraseLabel.text = "تحليل الجملة اللحنية: بانتظار التحليل"
             waveform.setLevels(FloatArray(0))
+            waveform.setPlaybackProgress(0f)
             status.text = "جارٍ قراءة الموجة الصوتية…"
             analyzeButton.isEnabled = true
             analysisLabel.text = "اضغط «تحليل الملف» لاستخراج النوتات والتوقيت من WAV أو MP3."
@@ -229,6 +235,7 @@ class AudioPitchEditorActivity : Activity() {
                 val result = AudioFileAnalyzer.analyze(this, uri)
                 runOnUiThread {
                     waveform.setLevels(result.waveform)
+                    waveform.setPlaybackProgress(0f)
                     val notes = result.frames
                     analyzedFrames = notes
                     updateCurrentNote(sourcePlayer?.currentPosition ?: timeline.progress)
@@ -393,7 +400,9 @@ ${phrase.message}"
     private inner class WaveformView : View(this@AudioPitchEditorActivity) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var levels = FloatArray(0)
+        private var playbackProgress = 0f
         fun setLevels(values: FloatArray) { levels = values; invalidate() }
+        fun setPlaybackProgress(value: Float) { playbackProgress = value.coerceIn(0f, 1f); invalidate() }
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             canvas.drawColor(Color.rgb(20, 28, 43))
@@ -416,6 +425,10 @@ ${phrase.message}"
                 val x = 12f + i * step
                 canvas.drawLine(x, center - amp, x, center + amp, paint)
             }
+            paint.color = Color.WHITE
+            paint.strokeWidth = 2.5f
+            val playheadX = 12f + playbackProgress * (width - 24f)
+            canvas.drawLine(playheadX, 8f, playheadX, height - 8f, paint)
         }
     }
 
