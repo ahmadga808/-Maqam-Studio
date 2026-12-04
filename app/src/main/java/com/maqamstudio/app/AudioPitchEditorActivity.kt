@@ -2,7 +2,6 @@ package com.maqamstudio.app
 
 import android.app.Activity
 import android.content.Intent
-import androidx.activity.result.contract.ActivityResultContracts
 import android.net.Uri
 import android.media.MediaPlayer
 import android.os.Bundle
@@ -31,9 +30,6 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 class AudioPitchEditorActivity : Activity() {
-    private val openAudioDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) loadSelectedAudio(uri, fromRecorder = false)
-    }
     private var source: Uri? = null
     private var quarterSteps = 0
     private var gainPercent = 100
@@ -98,12 +94,28 @@ class AudioPitchEditorActivity : Activity() {
         val choose = Button(this).apply {
             text = "اختيار ملف صوت للتحرير (WAV / MP3)"
             setOnClickListener {
+                val openDocument = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "audio/*"
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                }
                 try {
-                    openAudioDocument.launch(arrayOf("audio/*"))
-                } catch (e: Exception) {
-                    Toast.makeText(this@AudioPitchEditorActivity,
-                        "تعذر فتح مدير الملفات: ${e.message ?: "خطأ غير معروف"}",
-                        Toast.LENGTH_LONG).show()
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(openDocument, 51)
+                } catch (_: Exception) {
+                    try {
+                        val getContent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "audio/*"
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(Intent.createChooser(getContent, "اختيار ملف صوتي"), 51)
+                    } catch (e: Exception) {
+                        Toast.makeText(this@AudioPitchEditorActivity,
+                            "تعذر فتح مدير الملفات: ${e.message ?: "لا يوجد تطبيق لاختيار الملفات"}",
+                            Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }
@@ -434,6 +446,7 @@ class AudioPitchEditorActivity : Activity() {
         if (resultCode != RESULT_OK) return
         when (requestCode) {
             50 -> data?.data?.let { loadSelectedAudio(it, fromRecorder = true) }
+            51 -> data?.data?.let { loadSelectedAudio(it, fromRecorder = false) }
             52 -> {
                 val uri = data?.data ?: return
                 val bytes = outputBytes ?: return
