@@ -59,7 +59,7 @@ object PitchCorrectionPlanner {
         require(tonicQuarterClass in 0..23) { "درجة الأساس يجب أن تكون بين 0 و23" }
         val strength = strengthPercent.coerceIn(0, 100) / 100.0
         val allowed = scale.intervals.map { Math.floorMod(tonicQuarterClass + it, 24) }.toSet()
-        val plan = frames.filter { it.hz > 0.0 && it.confidence >= 0.55 }.map { frame ->
+        val plan = frames.filter { it.timeSeconds.isFinite() && it.hz.isFinite() && it.hz > 0.0 && it.confidence.isFinite() && it.confidence >= 0.55 }.map { frame ->
             val sourceQuarterMidi = midiFromHz(frame.hz) * 2.0
             val sourceClass = Math.floorMod(sourceQuarterMidi.roundToInt(), 24)
             val targetClass = allowed.minByOrNull { circularDistance(sourceClass, it) } ?: sourceClass
@@ -78,12 +78,15 @@ object PitchCorrectionPlanner {
         strengthPercent: Int = 100
     ): Plan {
         require(targets.isNotEmpty()) { "أضف نغمة واحدة على الأقل إلى اللحن المرجعي" }
-        require(targets.all { it.startSeconds >= 0.0 && it.endSeconds > it.startSeconds }) {
+        require(targets.all { it.startSeconds.isFinite() && it.endSeconds.isFinite() && it.startSeconds >= 0.0 && it.endSeconds > it.startSeconds }) {
             "الفترات الزمنية للحن المرجعي غير صالحة"
         }
         val ordered = targets.sortedBy { it.startSeconds }
+        require(ordered.zipWithNext().all { (a, b) -> a.endSeconds <= b.startSeconds }) {
+            "فترات اللحن المرجعي متداخلة؛ اجعل كل نغمة تنتهي قبل بداية التالية"
+        }
         val strength = strengthPercent.coerceIn(0, 100) / 100.0
-        val plan = frames.filter { it.hz > 0.0 && it.confidence >= 0.55 }.mapNotNull { frame ->
+        val plan = frames.filter { it.timeSeconds.isFinite() && it.hz.isFinite() && it.hz > 0.0 && it.confidence.isFinite() && it.confidence >= 0.55 }.mapNotNull { frame ->
             val target = ordered.firstOrNull {
                 frame.timeSeconds >= it.startSeconds && frame.timeSeconds < it.endSeconds
             } ?: return@mapNotNull null
@@ -102,7 +105,7 @@ object PitchCorrectionPlanner {
         require(allowedQuarterMidiClasses.isNotEmpty()) { "أدخل مجموعة طبقات مسموحة" }
         require(allowedQuarterMidiClasses.all { it in 0..23 }) { "قيم الطبقات يجب أن تكون بين 0 و23" }
         val strength = strengthPercent.coerceIn(0, 100) / 100.0
-        val plan = frames.filter { it.hz > 0.0 && it.confidence >= 0.55 }.map { frame ->
+        val plan = frames.filter { it.timeSeconds.isFinite() && it.hz.isFinite() && it.hz > 0.0 && it.confidence.isFinite() && it.confidence >= 0.55 }.map { frame ->
             val source = midiFromHz(frame.hz) * 2.0
             val sourceClass = Math.floorMod(source.roundToInt(), 24)
             val targetClass = allowedQuarterMidiClasses.minByOrNull { circularDistance(sourceClass, it) }!!
@@ -125,7 +128,7 @@ object PitchCorrectionPlanner {
         targetQuarterMidi: Int,
         toleranceSeconds: Double = 0.25
     ): Plan {
-        require(timeSeconds >= 0.0 && toleranceSeconds >= 0.0) {
+        require(timeSeconds.isFinite() && toleranceSeconds.isFinite() && timeSeconds >= 0.0 && toleranceSeconds >= 0.0) {
             "الوقت وهامش المطابقة يجب أن يكونا غير سالبين"
         }
         if (plan.corrections.isEmpty()) return plan
