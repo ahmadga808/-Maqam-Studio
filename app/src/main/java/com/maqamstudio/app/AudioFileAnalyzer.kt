@@ -18,7 +18,11 @@ object AudioFileAnalyzer {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
-            extractor.setDataSource(context, uri, null)
+            if (uri.scheme == "file") {
+                extractor.setDataSource(uri.path!!)
+            } else {
+                extractor.setDataSource(context, uri, null)
+            }
             var track = -1
             var format: MediaFormat? = null
             for (i in 0 until extractor.trackCount) {
