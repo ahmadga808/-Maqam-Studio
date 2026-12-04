@@ -95,13 +95,13 @@ class AudioPitchEditorActivity : Activity() {
             text = "اختيار ملف صوت للتحرير (WAV / MP3)"
             setOnClickListener {
                 try {
-                    val getContent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    val openDocument = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "audio/*"
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                     }
                     @Suppress("DEPRECATION")
-                    startActivityForResult(Intent.createChooser(getContent, "اختيار ملف صوتي"), 51)
+                    startActivityForResult(Intent.createChooser(openDocument, "اختيار ملف صوتي"), 51)
                 } catch (e: Exception) {
                     Toast.makeText(this@AudioPitchEditorActivity,
                         "تعذر فتح مدير الملفات: ${e.message ?: "لا يوجد تطبيق لاختيار الملفات"}",
@@ -436,7 +436,22 @@ class AudioPitchEditorActivity : Activity() {
         if (resultCode != RESULT_OK) return
         when (requestCode) {
             50 -> data?.data?.let { loadSelectedAudio(it, fromRecorder = true) }
-            51 -> data?.data?.let { loadSelectedAudio(it, fromRecorder = false) }
+            51 -> {
+                val selectedUri = data?.data ?: data?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+                if (selectedUri == null) {
+                    status.text = "لم يتم استلام ملف من مدير الملفات؛ أعد الاختيار."
+                    Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
+                } else {
+                    try {
+                        contentResolver.takePersistableUriPermission(
+                            selectedUri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    } catch (_: Exception) {
+                        // Some document providers issue temporary grants only; copy immediately below.
+                    }
+                    loadSelectedAudio(selectedUri, fromRecorder = false)
+                }
+            }
             52 -> {
                 val uri = data?.data ?: return
                 val bytes = outputBytes ?: return
@@ -500,11 +515,12 @@ class AudioPitchEditorActivity : Activity() {
                     analysisLabel.text = "اضغط «تحليل الملف» لاستخراج النوتات والتوقيت من WAV أو MP3."
                     status.text = if (fromRecorder) "تم تحميل التسجيل وتجهيزه." else "تم استيراد الملف وتجهيزه بنجاح."
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 try { imported?.delete() } catch (_: Exception) {}
+                val reason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
                 runOnUiThread {
                     analyzeButton.isEnabled = false
-                    status.text = "تعذر استيراد الملف: ${e.message ?: "تحقق من صلاحية الملف"}"
+                    status.text = "تعذر استيراد الملف ($reason). جرّب ملفاً صوتياً محلياً بصيغة WAV أو MP3."
                     Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
                 }
             }
