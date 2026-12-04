@@ -35,6 +35,11 @@ class AudioPitchEditorActivity : Activity() {
             text = value; textSize = size; setTextColor(0xFFFFFFFF.toInt())
             setPadding(0, 12, 0, 12)
         }
+        root.addView(label("استوديو التسجيل", 24f))
+        root.addView(Button(this).apply {
+            text = "فتح مسجل الصوت"
+            setOnClickListener { startActivity(Intent(this@AudioPitchEditorActivity, AudioRecorderActivity::class.java)) }
+        })
         root.addView(label("محرر طبقة الصوت", 26f))
         root.addView(label("استورد ملف WAV بصيغة PCM 16-bit، ثم غيّر طبقة الصوت.", 15f))
         val choose = Button(this).apply {
