@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import android.media.MediaPlayer
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.graphics.Canvas
@@ -29,6 +31,21 @@ class AudioPitchEditorActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var amount: TextView
     private lateinit var waveform: WaveformView
+    private lateinit var timeline: SeekBar
+    private lateinit var positionLabel: TextView
+    private val playbackHandler = Handler(Looper.getMainLooper())
+    private val playbackTicker = object : Runnable {
+        override fun run() {
+            val player = sourcePlayer
+            if (player != null && player.isPlaying && !timeline.isPressed) {
+                val duration = player.duration.coerceAtLeast(1)
+                timeline.max = duration
+                timeline.progress = player.currentPosition.coerceAtMost(duration)
+                positionLabel.text = "${timeLabel(player.currentPosition)} / ${timeLabel(duration)}"
+            }
+            playbackHandler.postDelayed(this, 250)
+        }
+    }
     private lateinit var sourcePreviewButton: Button
     private var sourcePlayer: MediaPlayer? = null
     private lateinit var previewButton: Button
@@ -74,6 +91,23 @@ class AudioPitchEditorActivity : Activity() {
             setOnClickListener { playSourcePreview() }
         }
         root.addView(sourcePreviewButton)
+        positionLabel = label("00:00 / 00:00", 13f)
+        root.addView(positionLabel)
+        timeline = SeekBar(this).apply {
+            max = 1
+            progress = 0
+            isEnabled = false
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    if (fromUser) positionLabel.text = "${timeLabel(value)} / ${timeLabel(sourcePlayer?.duration ?: 0)}"
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
+                override fun onStopTrackingTouch(bar: SeekBar?) {
+                    sourcePlayer?.seekTo(bar?.progress ?: 0)
+                }
+            })
+        }
+        root.addView(timeline)
         status = label("لم يتم اختيار ملف", 14f)
         root.addView(status)
         waveform = WaveformView()
@@ -112,6 +146,7 @@ class AudioPitchEditorActivity : Activity() {
         root.addView(saveButton)
         root.addView(Button(this).apply { text = "رجوع"; setOnClickListener { finish() } })
         setContentView(root)
+        playbackHandler.post(playbackTicker)
     }
 
     @Deprecated("Legacy activity result API used for broad Android compatibility")
@@ -125,6 +160,9 @@ class AudioPitchEditorActivity : Activity() {
             previewButton.isEnabled = false
             saveButton.isEnabled = false
             sourcePreviewButton.isEnabled = true
+            timeline.isEnabled = true
+            timeline.progress = 0
+            positionLabel.text = "00:00 / 00:00"
             waveform.setLevels(FloatArray(0))
             status.text = "جارٍ قراءة الموجة الصوتية…"
             Thread {
@@ -189,13 +227,25 @@ class AudioPitchEditorActivity : Activity() {
 
     private fun playSourcePreview() {
         val uri = source ?: return
-        if (sourcePlayer?.isPlaying == true) { stopSourcePreview(); return }
+        if (sourcePlayer?.isPlaying == true) {
+            sourcePlayer?.pause()
+            sourcePreviewButton.text = "▶ متابعة الصوت الأصلي"
+            return
+        }
+        if (sourcePlayer != null) {
+            sourcePlayer?.start()
+            sourcePreviewButton.text = "Ⅱ إيقاف مؤقت"
+            return
+        }
         try {
             stopSourcePreview()
             sourcePlayer = MediaPlayer().apply {
                 setOnPreparedListener {
+                    timeline.max = it.duration.coerceAtLeast(1)
+                    timeline.progress = it.currentPosition
+                    positionLabel.text = "00:00 / ${timeLabel(it.duration)}"
                     it.start()
-                    sourcePreviewButton.text = "■ إيقاف الصوت الأصلي"
+                    sourcePreviewButton.text = "Ⅱ إيقاف مؤقت"
                     status.text = "تشغيل الصوت الأصلي…"
                 }
                 setOnCompletionListener { stopSourcePreview() }
@@ -218,6 +268,7 @@ class AudioPitchEditorActivity : Activity() {
         try { sourcePlayer?.release() } catch (_: Exception) {}
         sourcePlayer = null
         if (::sourcePreviewButton.isInitialized) sourcePreviewButton.text = "▶ الاستماع إلى الصوت الأصلي"
+        if (::timeline.isInitialized) { timeline.progress = 0; timeline.isEnabled = source != null }
     }
 
     private fun playProcessedPreview() {
@@ -266,7 +317,13 @@ class AudioPitchEditorActivity : Activity() {
     override fun onDestroy() {
         stopSourcePreview()
         stopProcessedPreview()
+        playbackHandler.removeCallbacks(playbackTicker)
         super.onDestroy()
+    }
+
+    private fun timeLabel(milliseconds: Int): String {
+        val seconds = (milliseconds.coerceAtLeast(0) / 1000)
+        return "%02d:%02d".format(seconds / 60, seconds % 60)
     }
 
     private inner class WaveformView : View(this@AudioPitchEditorActivity) {
