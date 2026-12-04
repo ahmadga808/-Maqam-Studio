@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
-    <application android:theme="@style/AppTheme" android:label="Maqam Studio" android:allowBackup="false">
+    <application android:theme="@style/AppTheme" android:label="مقام ستوديو" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:allowBackup="false">
         <activity android:name=".AudioRecorderActivity" android:screenOrientation="portrait" android:exported="false"/>
         <activity android:name=".AudioPitchEditorActivity" android:screenOrientation="portrait" android:exported="false"/>
         <activity android:name=".MainActivity" android:screenOrientation="portrait" android:exported="true">
