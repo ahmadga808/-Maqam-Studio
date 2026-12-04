@@ -3,6 +3,7 @@ package com.maqamstudio.app
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.media.MediaPlayer
 import android.os.Bundle
 import android.view.Gravity
 import android.widget.Button
@@ -11,6 +12,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.pow
@@ -22,6 +24,9 @@ class AudioPitchEditorActivity : Activity() {
     private var outputBytes: ByteArray? = null
     private lateinit var status: TextView
     private lateinit var amount: TextView
+    private lateinit var previewButton: Button
+    private lateinit var saveButton: Button
+    private var previewPlayer: MediaPlayer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,10 +79,22 @@ class AudioPitchEditorActivity : Activity() {
         root.addView(seek)
         root.addView(label("ملاحظة: هذه النسخة تغيّر الطبقة بإعادة أخذ العينات، ولذلك تتغير سرعة ومدة الملف أيضاً. تمديد الزمن دون تغيير السرعة سيضاف في مرحلة لاحقة.", 13f))
         val process = Button(this).apply {
-            text = "معالجة وحفظ نسخة جديدة"
+            text = "معالجة الصوت"
             setOnClickListener { prepareExport() }
         }
+        previewButton = Button(this).apply {
+            text = "▶ معاينة الصوت المعدّل"
+            isEnabled = false
+            setOnClickListener { playProcessedPreview() }
+        }
+        saveButton = Button(this).apply {
+            text = "حفظ النسخة بعد المعاينة"
+            isEnabled = false
+            setOnClickListener { saveProcessedFile() }
+        }
         root.addView(process)
+        root.addView(previewButton)
+        root.addView(saveButton)
         root.addView(Button(this).apply { text = "رجوع"; setOnClickListener { finish() } })
         setContentView(root)
     }
@@ -123,14 +140,9 @@ class AudioPitchEditorActivity : Activity() {
                 val processed = WavPitch.process(raw, semitones)
                 outputBytes = processed
                 runOnUiThread {
-                    status.text = "اكتملت المعالجة. اختر مكان حفظ النسخة الجديدة."
-                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "audio/wav"
-                        putExtra(Intent.EXTRA_TITLE, "MaqamStudio-pitch-edited.wav")
-                    }
-                    @Suppress("DEPRECATION")
-                    startActivityForResult(intent, 52)
+                    previewButton.isEnabled = true
+                    saveButton.isEnabled = true
+                    status.text = "اكتملت المعالجة. استمع للنتيجة أولاً، ثم احفظها إذا أعجبتك."
                 }
             } catch (e: Exception) {
                 runOnUiThread {
@@ -138,6 +150,54 @@ class AudioPitchEditorActivity : Activity() {
                 }
             }
         }.start()
+    }
+
+    private fun playProcessedPreview() {
+        if (previewPlayer?.isPlaying == true) { stopProcessedPreview(); return }
+        try {
+            val bytes = outputBytes ?: throw IllegalStateException("عالج الملف أولاً")
+            val file = File(cacheDir, "pitch-preview.wav")
+            file.writeBytes(bytes)
+            stopProcessedPreview()
+            previewPlayer = MediaPlayer().apply {
+                setDataSource(file.absolutePath)
+                setOnCompletionListener { stopProcessedPreview() }
+                prepare()
+                start()
+            }
+            previewButton.text = "■ إيقاف المعاينة"
+            status.text = "تتم معاينة الصوت المعدّل…"
+        } catch (e: Exception) {
+            stopProcessedPreview()
+            Toast.makeText(this, e.message ?: "تعذرت معاينة الصوت", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun stopProcessedPreview() {
+        try { previewPlayer?.stop() } catch (_: Exception) {}
+        try { previewPlayer?.release() } catch (_: Exception) {}
+        previewPlayer = null
+        if (::previewButton.isInitialized) previewButton.text = "▶ معاينة الصوت المعدّل"
+    }
+
+    private fun saveProcessedFile() {
+        if (outputBytes == null) {
+            Toast.makeText(this, "عالج الملف أولاً", Toast.LENGTH_SHORT).show()
+            return
+        }
+        stopProcessedPreview()
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/wav"
+            putExtra(Intent.EXTRA_TITLE, "MaqamStudio-pitch-edited.wav")
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, 52)
+    }
+
+    override fun onDestroy() {
+        stopProcessedPreview()
+        super.onDestroy()
     }
 
     private object WavPitch {
