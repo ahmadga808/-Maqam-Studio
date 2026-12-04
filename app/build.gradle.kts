@@ -11,8 +11,31 @@ android {
         applicationId = "com.maqamstudio.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.2.1"
+    }
+
+    signingConfigs {
+        val storePath = System.getenv("MAQAM_KEYSTORE_PATH")
+        val storePasswordValue = System.getenv("MAQAM_KEYSTORE_PASSWORD")
+        val aliasValue = System.getenv("MAQAM_KEY_ALIAS")
+        val keyPasswordValue = System.getenv("MAQAM_KEY_PASSWORD")
+        if (!storePath.isNullOrBlank() && !storePasswordValue.isNullOrBlank() &&
+            !aliasValue.isNullOrBlank() && !keyPasswordValue.isNullOrBlank()) {
+            create("stable") {
+                storeFile = file(storePath)
+                storePassword = storePasswordValue
+                keyAlias = aliasValue
+                keyPassword = keyPasswordValue
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            val stableSigning = signingConfigs.findByName("stable")
+            if (stableSigning != null) signingConfig = stableSigning
+        }
     }
 
     compileOptions {
