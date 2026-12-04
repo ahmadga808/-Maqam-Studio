@@ -13,6 +13,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Color
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
@@ -29,6 +30,9 @@ class AudioPitchEditorActivity : Activity() {
     private var quarterSteps = 0
     private var gainPercent = 100
     private lateinit var gainAmount: TextView
+    private var compressorPercent = 35
+    private var reverbPercent = 12
+    private var normalizeOutput = true
     private var outputBytes: ByteArray? = null
     private lateinit var status: TextView
     private lateinit var amount: TextView
@@ -173,7 +177,44 @@ class AudioPitchEditorActivity : Activity() {
             })
         }
         root.addView(gainSeek)
-        root.addView(label("ملاحظة: هذه النسخة تغيّر الطبقة بخطوات 50 سنت عبر إعادة أخذ العينات، ولذلك تتغير سرعة ومدة الملف أيضاً. تمديد الزمن دون تغيير السرعة سيضاف في مرحلة لاحقة.", 13f))
+        val compressorLabel = label("ضغط ديناميكي: 35٪", 16f)
+        root.addView(compressorLabel)
+        val compressorSeek = SeekBar(this).apply {
+            max = 100
+            progress = compressorPercent
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    compressorPercent = value
+                    compressorLabel.text = "ضغط ديناميكي: ${value}٪"
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
+                override fun onStopTrackingTouch(bar: SeekBar?) {}
+            })
+        }
+        root.addView(compressorSeek)
+        val reverbLabel = label("صدى القاعة (Reverb): 12٪", 16f)
+        root.addView(reverbLabel)
+        val reverbSeek = SeekBar(this).apply {
+            max = 50
+            progress = reverbPercent
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    reverbPercent = value
+                    reverbLabel.text = "صدى القاعة (Reverb): ${value}٪"
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
+                override fun onStopTrackingTouch(bar: SeekBar?) {}
+            })
+        }
+        root.addView(reverbSeek)
+        val normalizeCheck = CheckBox(this).apply {
+            text = "توحيد مستوى الصوت تلقائياً (Normalize)"
+            isChecked = normalizeOutput
+            setTextColor(0xFFFFFFFF.toInt())
+            setOnCheckedChangeListener { _, checked -> normalizeOutput = checked }
+        }
+        root.addView(normalizeCheck)
+        root.addView(label("المعالجة الحالية تعمل دون إنترنت. تغيير الطبقة هنا بإعادة أخذ العينات ويؤثر في السرعة والمدة؛ الحفاظ على الزمن سيضاف بمحرك مستقل لاحقاً.", 13f))
         val process = Button(this).apply {
             text = "معالجة الصوت"
             setOnClickListener { prepareExport() }
@@ -297,7 +338,7 @@ class AudioPitchEditorActivity : Activity() {
             try {
                 val raw = contentResolver.openInputStream(input)?.use { it.readBytes() }
                     ?: throw IllegalStateException("تعذر قراءة الملف")
-                val processed = WavPitch.process(raw, quarterSteps, gainPercent)
+                val processed = WavPitch.process(raw, quarterSteps, gainPercent, compressorPercent, reverbPercent, normalizeOutput)
                 outputBytes = processed
                 runOnUiThread {
                     previewButton.isEnabled = true
@@ -499,7 +540,7 @@ class AudioPitchEditorActivity : Activity() {
             }
         }
 
-        fun process(input: ByteArray, shift: Int, gainPercent: Int): ByteArray {
+        fun process(input: ByteArray, shift: Int, gainPercent: Int, compressorPercent: Int, reverbPercent: Int, normalize: Boolean): ByteArray {
             require(input.size >= 44 && String(input, 0, 4) == "RIFF" && String(input, 8, 4) == "WAVE") {
                 "الملف ليس WAV صالحاً"
             }
@@ -534,18 +575,51 @@ class AudioPitchEditorActivity : Activity() {
             val pcm = ByteArray(outFrames * frameBytes)
             val src = ByteBuffer.wrap(input).order(ByteOrder.LITTLE_ENDIAN)
             val dst = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
+            val dryGain = gainPercent.coerceIn(0, 200) / 100.0
+            val comp = compressorPercent.coerceIn(0, 100) / 100.0
+            val room = reverbPercent.coerceIn(0, 50) / 100.0
+            val delayFrames = (rate * 0.085).roundToInt().coerceIn(1, rate)
+            val delay = Array(channels) { FloatArray(delayFrames) }
+            val effected = FloatArray(outFrames * channels)
+            var envelope = 0.0
+            var delayIndex = 0
+            var peak = 0.0
+            val threshold = 0.32
+            val ratio = 1.0 + comp * 5.0
             for (i in 0 until outFrames) {
                 val at = (i * factor).coerceAtMost((frames - 1).toDouble())
                 val left = at.toInt()
                 val right = (left + 1).coerceAtMost(frames - 1)
                 val fraction = at - left
+                val dry = DoubleArray(channels)
+                var framePeak = 0.0
                 for (ch in 0 until channels) {
                     val a = src.getShort(dataStart + left * frameBytes + ch * 2).toInt()
                     val z = src.getShort(dataStart + right * frameBytes + ch * 2).toInt()
-                    val shifted = a + (z - a) * fraction
-                    val value = (shifted * (gainPercent.coerceIn(0, 200) / 100.0)).roundToInt().coerceIn(-32768, 32767)
-                    dst.putShort(value.toShort())
+                    dry[ch] = ((a + (z - a) * fraction) / 32768.0) * dryGain
+                    framePeak = maxOf(framePeak, kotlin.math.abs(dry[ch]))
                 }
+                envelope = maxOf(framePeak, envelope * 0.992)
+                val compressionGain = if (envelope > threshold && comp > 0.0) {
+                    (threshold + (envelope - threshold) / ratio) / envelope
+                } else 1.0
+                for (ch in 0 until channels) {
+                    val compressed = dry[ch] * compressionGain
+                    val echo = delay[ch][delayIndex].toDouble()
+                    delay[ch][delayIndex] = (compressed + echo * 0.28).toFloat().coerceIn(-1.5f, 1.5f)
+                    val mixed = compressed * (1.0 - room) + echo * room
+                    val limited = kotlin.math.tanh(mixed * 1.12) / kotlin.math.tanh(1.12)
+                    val index = i * channels + ch
+                    effected[index] = limited
+                    peak = maxOf(peak, kotlin.math.abs(limited))
+                }
+                delayIndex++
+                if (delayIndex == delayFrames) delayIndex = 0
+            }
+            val normalizationGain = if (normalize && peak > 1e-6) minOf(0.98 / peak, 8.0) else 1.0
+            for (sample in effected) {
+                val value = (sample * normalizationGain * 32767.0).roundToInt().coerceIn(-32768, 32767)
+                dst.putShort(value.toShort())
             }
             val out = ByteArrayOutputStream(44 + pcm.size)
             val h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
