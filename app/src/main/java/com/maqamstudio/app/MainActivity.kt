@@ -109,11 +109,78 @@ class MainActivity : Activity() {
         }
     }
 
+
+    // 24 pitch classes per octave; one step equals 50 cents.
+    private object MaqamAnalyzer {
+        private data class Scale(val name: String, val steps: IntArray)
+        private val noteNames = arrayOf(
+            "دو", "دو ربع دييز", "دو دييز", "ري نصف بيمول", "ري", "ري ربع دييز",
+            "مي بيمول", "مي ربع بيمول", "مي", "مي ربع دييز", "فا", "فا ربع دييز",
+            "فا دييز", "صول نصف بيمول", "صول", "صول ربع دييز", "لا بيمول", "لا ربع بيمول",
+            "لا", "لا ربع دييز", "سي بيمول", "سي ربع بيمول", "سي", "سي ربع دييز"
+        )
+        private val scales = listOf(
+            Scale("بيات", intArrayOf(0,3,6,10,14,16,20)),
+            Scale("راست", intArrayOf(0,4,7,10,14,18,21)),
+            Scale("حجاز", intArrayOf(0,2,8,10,14,16,22)),
+            Scale("صبا", intArrayOf(0,3,6,8,12,16,20)),
+            Scale("نهاوند", intArrayOf(0,4,6,10,14,16,22)),
+            Scale("كرد", intArrayOf(0,2,6,10,14,16,20)),
+            Scale("عجم", intArrayOf(0,4,8,10,14,18,22)),
+            Scale("سيكاه", intArrayOf(0,3,7,10,14,16,20)),
+            Scale("حجازكار", intArrayOf(0,2,8,10,14,16,20)),
+            Scale("نكريز", intArrayOf(0,4,6,10,14,16,22))
+        )
+        private val history = ArrayDeque<Pair<Int, Double>>()
+        private const val HISTORY_LIMIT = 100
+
+        fun add(reading: Reading): String {
+            if (reading.hz <= 0.0 || reading.confidence < 0.18) return currentLabel()
+            val midi = 69.0 + 12.0 * ln(reading.hz / 440.0) / ln(2.0)
+            val bin = Math.floorMod((midi * 2.0).roundToInt(), 24)
+            history.addLast(bin to reading.confidence.coerceIn(0.0, 1.0))
+            while (history.size > HISTORY_LIMIT) history.removeFirst()
+            return currentLabel()
+        }
+
+        private fun currentLabel(): String {
+            if (history.size < 12) return "اجمع نغمات أكثر…"
+            val histogram = DoubleArray(24)
+            for ((note, weight) in history) histogram[note] += weight
+            val total = histogram.sum()
+            if (total < 3.0) return "إشارة غير كافية"
+            var bestScore = -1.0
+            var bestName = ""
+            var bestRoot = 0
+            for (scale in scales) for (root in 0 until 24) {
+                var score = 0.0
+                for (note in 0 until 24) {
+                    if (histogram[note] == 0.0) continue
+                    var nearest = 24
+                    for (step in scale.steps) {
+                        val raw = abs(note - (root + step) % 24)
+                        nearest = min(nearest, min(raw, 24 - raw))
+                    }
+                    score += histogram[note] * exp(-(nearest * nearest) / (2.0 * 1.35 * 1.35))
+                }
+                val normalized = score / total
+                if (normalized > bestScore) {
+                    bestScore = normalized
+                    bestName = scale.name
+                    bestRoot = root
+                }
+            }
+            if (bestScore < 0.48) return "لم يُحسم المقام بعد"
+            return "$bestName على ${noteNames[bestRoot]}  •  ${(bestScore * 100).roundToInt()}٪"
+        }
+    }
+
     private inner class StudioView : View(this@MainActivity) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         var onToggle: (() -> Unit)? = null
         var recording = false
         private var reading = Reading(0.0, "—", 0, 0.0)
+        private var maqam = "ابدأ التحليل لاكتشاف المقام"
         private var wave = FloatArray(180)
         private val bg = Color.rgb(9, 13, 22)
         private val panel = Color.rgb(20, 28, 43)
@@ -121,6 +188,7 @@ class MainActivity : Activity() {
         private val muted = Color.rgb(151, 165, 185)
         fun update(r: Reading, samples: FloatArray) {
             reading = r
+            maqam = MaqamAnalyzer.add(r)
             wave = FloatArray(180) { i ->
                 val start = i * samples.size / 180
                 var peak = 0f
@@ -160,13 +228,16 @@ class MainActivity : Activity() {
             text(c, "تحليل الطبقة", w-48, 579f, 16f, Color.WHITE, true)
             text(c, "الثقة التقريبية", w-48, 620f, 13f, muted)
             text(c, "${(reading.confidence*100).roundToInt()}%", 100f, 620f, 15f, gold, true)
-            text(c, "المدى الصوتي والمقامات: قيد التطوير", w-48, 657f, 13f, muted)
+            text(c, "تحليل المقام العربي", w-48, 657f, 13f, Color.WHITE, true)
+            p.color = gold; p.textSize = 15f; p.typeface = Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.RIGHT
+            c.drawText(maqam, w-48, 690f, p)
+            text(c, "تمييز أرباع الأصوات • خطوة 50 سنت", w-48, 710f, 10f, muted)
             val b = RectF(40f, height-116f, w-40f, height-48f)
             p.color = if (recording) Color.rgb(153, 56, 62) else gold
             c.drawRoundRect(b, 22f, 22f, p)
             p.color = Color.BLACK; p.textSize = 18f; p.typeface = Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.CENTER
             c.drawText(if (recording) "إيقاف التحليل الحي" else "ابدأ التحليل بالميكروفون", w/2, height-74f, p)
-            text(c, "الإصدار الأول • تحليل طبقة الصوت", w-32, height-20f, 10f, muted)
+            text(c, "الإصدار 0.2 • المقامات وأرباع الأصوات", w-32, height-20f, 10f, muted)
         }
         override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
             if (event.action == android.view.MotionEvent.ACTION_UP && event.y > height-140f) { onToggle?.invoke(); return true }
