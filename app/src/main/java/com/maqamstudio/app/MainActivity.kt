@@ -40,6 +40,7 @@ class MainActivity : Activity() {
             val rec = AudioRecord(MediaRecorder.AudioSource.MIC, sampleRate, AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT, max(min, 8192))
             if (rec.state != AudioRecord.STATE_INITIALIZED) throw IllegalStateException("تعذر تهيئة الميكروفون")
+            VoiceRange.reset()
             recorder = rec
             listening = true
             studio.recording = true
@@ -232,12 +233,39 @@ class MainActivity : Activity() {
         }
     }
 
+    // Tracks the observed vocal span during the current live-analysis session.
+    private object VoiceRange {
+        private val names = arrayOf(
+            "دو", "دو ربع دييز", "دو دييز", "ري نصف بيمول", "ري", "ري ربع دييز",
+            "مي بيمول", "مي ربع بيمول", "مي", "مي ربع دييز", "فا", "فا ربع دييز",
+            "فا دييز", "صول نصف بيمول", "صول", "صول ربع دييز", "لا بيمول", "لا ربع بيمول",
+            "لا", "لا ربع دييز", "سي بيمول", "سي ربع بيمول", "سي", "سي ربع دييز"
+        )
+        private var low = Int.MAX_VALUE
+        private var high = Int.MIN_VALUE
+        @Synchronized fun reset() { low = Int.MAX_VALUE; high = Int.MIN_VALUE }
+        @Synchronized fun add(r: Reading): String {
+            if (r.hz <= 0.0 || r.confidence < 0.28) return label()
+            val midi = 69.0 + 12.0 * ln(r.hz / 440.0) / ln(2.0)
+            val step = (midi * 2.0).roundToInt()
+            low = min(low, step)
+            high = max(high, step)
+            return label()
+        }
+        private fun note(step: Int): String =
+            names[Math.floorMod(step, 24)] + if (Math.floorMod(step, 2) == 1) " (ربع)" else ""
+        @Synchronized fun label(): String =
+            if (low == Int.MAX_VALUE) "المدى الصوتي: بانتظار نغمات واضحة"
+            else "المدى المرصود: ${note(low)} — ${note(high)}"
+    }
+
     private inner class StudioView : View(this@MainActivity) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         var onToggle: (() -> Unit)? = null
         var recording = false
         private var reading = Reading(0.0, "—", 0, 0.0)
         private var maqam = "ابدأ التحليل لاكتشاف المقام"
+        private var voiceRange = "المدى الصوتي: بانتظار نغمات واضحة"
         private var wave = FloatArray(180)
         private var spectrum = FloatArray(64)
         private val bg = Color.rgb(9, 13, 22)
@@ -248,6 +276,7 @@ class MainActivity : Activity() {
             reading = r
             spectrum = spectrumData
             maqam = MaqamAnalyzer.add(r)
+            voiceRange = VoiceRange.add(r)
             wave = FloatArray(180) { i ->
                 val start = i * samples.size / 180
                 var peak = 0f
@@ -292,14 +321,14 @@ class MainActivity : Activity() {
                 val left = 48f + i * specWidth
                 c.drawRect(left, specBase - bar, left + max(1f, specWidth - 2f), specBase, p)
             }
-            card(c, 570f, 710f)
+            card(c, 570f, 770f)
             text(c, "تحليل الطبقة", w-48, 609f, 16f, Color.WHITE, true)
-            text(c, "الثقة التقريبية", w-48, 650f, 13f, muted)
-            text(c, "${(reading.confidence*100).roundToInt()}%", 100f, 650f, 15f, gold, true)
-            text(c, "تحليل المقام العربي", w-48, 687f, 13f, Color.WHITE, true)
-            p.color = gold; p.textSize = 15f; p.typeface = Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.RIGHT
-            c.drawText(maqam, w-48, 720f, p)
-            text(c, "تمييز أرباع الأصوات • خطوة 50 سنت", w-48, 740f, 10f, muted)
+            text(c, "الثقة التقريبية: ${(reading.confidence*100).roundToInt()}٪", w-48, 640f, 12f, muted)
+            text(c, voiceRange, w-48, 675f, 12f, gold, true)
+            text(c, "تحليل المقام العربي", w-48, 710f, 13f, Color.WHITE, true)
+            p.color = gold; p.textSize = 14f; p.typeface = Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.RIGHT
+            c.drawText(maqam, w-48, 738f, p)
+            text(c, "تمييز أرباع الأصوات • خطوة 50 سنت", w-48, 758f, 10f, muted)
             val edit = RectF(40f, height-204f, w-40f, height-132f)
             p.color = panel
             c.drawRoundRect(edit, 20f, 20f, p)
