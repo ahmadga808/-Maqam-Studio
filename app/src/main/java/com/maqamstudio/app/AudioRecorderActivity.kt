@@ -14,6 +14,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.ProgressBar
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -26,6 +27,8 @@ class AudioRecorderActivity : Activity() {
     private var recorder: AudioRecord? = null
     private val pcm = ByteArrayOutputStream()
     private lateinit var state: TextView
+    private lateinit var durationView: TextView
+    private lateinit var level: ProgressBar
     private lateinit var toggle: Button
     private lateinit var save: Button
     private lateinit var preview: Button
@@ -45,6 +48,16 @@ class AudioRecorderActivity : Activity() {
             textSize = 22f
             setTextColor(0xFFFFFFFF.toInt())
             setPadding(0, 24, 0, 32)
+        }
+        durationView = TextView(this).apply {
+            text = "المدة: 00:00"
+            textSize = 18f
+            setTextColor(0xFFFFFFFF.toInt())
+            setPadding(0, 8, 0, 12)
+        }
+        level = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 32767
+            progress = 0
         }
         toggle = Button(this).apply {
             text = "بدء التسجيل"
@@ -66,6 +79,8 @@ class AudioRecorderActivity : Activity() {
             setTextColor(0xFFD6A85F.toInt())
         })
         root.addView(state)
+        root.addView(durationView)
+        root.addView(level)
         root.addView(toggle)
         root.addView(preview)
         root.addView(save)
@@ -90,6 +105,8 @@ class AudioRecorderActivity : Activity() {
             toggle.text = "إيقاف التسجيل"
             save.isEnabled = false
             state.text = "جارٍ التسجيل…"
+            durationView.text = "المدة: 00:00"
+            level.progress = 0
             thread(name = "MaqamRecorder") {
                 val buffer = ShortArray(2048)
                 try {
@@ -97,8 +114,20 @@ class AudioRecorderActivity : Activity() {
                         val count = rec.read(buffer, 0, buffer.size)
                         if (count > 0) {
                             val bytes = ByteBuffer.allocate(count * 2).order(ByteOrder.LITTLE_ENDIAN)
-                            for (i in 0 until count) bytes.putShort(buffer[i])
-                            synchronized(pcm) { pcm.write(bytes.array()) }
+                            var peak = 0
+                            for (i in 0 until count) {
+                                bytes.putShort(buffer[i])
+                                peak = maxOf(peak, kotlin.math.abs(buffer[i].toInt()))
+                            }
+                            val totalBytes = synchronized(pcm) {
+                                pcm.write(bytes.array())
+                                pcm.size()
+                            }
+                            val seconds = totalBytes / (rate * 2)
+                            runOnUiThread {
+                                durationView.text = "المدة: " + "%02d:%02d".format(seconds / 60, seconds % 60)
+                                level.progress = peak.coerceAtMost(32767)
+                            }
                         }
                     }
                 } catch (_: Exception) {
