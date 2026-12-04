@@ -94,6 +94,26 @@ object PitchCorrectionPlanner {
         return Plan(Mode.TIMED_MELODY, "لحن مرجعي متسلسل زمنياً", plan, plan.count { it.shiftCents != 0 })
     }
 
+    fun pitchSetPlan(
+        frames: List<AudioFileAnalyzer.NoteFrame>,
+        allowedQuarterMidiClasses: Set<Int>,
+        strengthPercent: Int = 100
+    ): Plan {
+        require(allowedQuarterMidiClasses.isNotEmpty()) { "أدخل مجموعة طبقات مسموحة" }
+        require(allowedQuarterMidiClasses.all { it in 0..23 }) { "قيم الطبقات يجب أن تكون بين 0 و23" }
+        val strength = strengthPercent.coerceIn(0, 100) / 100.0
+        val plan = frames.filter { it.hz > 0.0 && it.confidence >= 0.55 }.map { frame ->
+            val source = midiFromHz(frame.hz) * 2.0
+            val sourceClass = Math.floorMod(source.roundToInt(), 24)
+            val targetClass = allowedQuarterMidiClasses.minByOrNull { circularDistance(sourceClass, it) }!!
+            val octaveBase = floor(source / 24.0).toInt() * 24
+            val candidates = intArrayOf(octaveBase + targetClass, octaveBase + targetClass - 24, octaveBase + targetClass + 24)
+            val nearest = candidates.minByOrNull { abs(it - source) }!!
+            correction(frame, (source + (nearest - source) * strength).roundToInt())
+        }
+        return Plan(Mode.SCALE_SNAP, "مجموعة طبقات مخصصة", plan, plan.count { it.shiftCents != 0 })
+    }
+
     private fun correction(frame: AudioFileAnalyzer.NoteFrame, targetQuarterMidi: Int): Correction {
         val targetMidi = targetQuarterMidi / 2.0
         val targetHz = 440.0 * 2.0.pow((targetMidi - 69.0) / 12.0)
