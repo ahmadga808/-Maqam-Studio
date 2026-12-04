@@ -11,8 +11,8 @@ android {
         applicationId = "com.maqamstudio.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 22
-        versionName = "0.16.4"
+        versionCode = 23
+        versionName = "0.16.5"
     }
 
     signingConfigs {
@@ -46,4 +46,8 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
 }
