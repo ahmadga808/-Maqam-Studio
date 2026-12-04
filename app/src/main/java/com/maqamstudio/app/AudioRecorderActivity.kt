@@ -71,7 +71,7 @@ class AudioRecorderActivity : Activity() {
         try {
             val min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val rec = AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT, max(min, 8192))
+                AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 8192))
             check(rec.state == AudioRecord.STATE_INITIALIZED) { "تعذر تهيئة الميكروفون" }
             synchronized(pcm) { pcm.reset() }
             recorder = rec
