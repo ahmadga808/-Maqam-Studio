@@ -94,28 +94,18 @@ class AudioPitchEditorActivity : Activity() {
         val choose = Button(this).apply {
             text = "اختيار ملف صوت للتحرير (WAV / MP3)"
             setOnClickListener {
-                val openDocument = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "audio/*"
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-                }
                 try {
-                    @Suppress("DEPRECATION")
-                    startActivityForResult(openDocument, 51)
-                } catch (_: Exception) {
-                    try {
-                        val getContent = Intent(Intent.ACTION_GET_CONTENT).apply {
-                            addCategory(Intent.CATEGORY_OPENABLE)
-                            type = "audio/*"
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        @Suppress("DEPRECATION")
-                        startActivityForResult(Intent.createChooser(getContent, "اختيار ملف صوتي"), 51)
-                    } catch (e: Exception) {
-                        Toast.makeText(this@AudioPitchEditorActivity,
-                            "تعذر فتح مدير الملفات: ${e.message ?: "لا يوجد تطبيق لاختيار الملفات"}",
-                            Toast.LENGTH_LONG).show()
+                    val getContent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "audio/*"
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(Intent.createChooser(getContent, "اختيار ملف صوتي"), 51)
+                } catch (e: Exception) {
+                    Toast.makeText(this@AudioPitchEditorActivity,
+                        "تعذر فتح مدير الملفات: ${e.message ?: "لا يوجد تطبيق لاختيار الملفات"}",
+                        Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -468,49 +458,57 @@ class AudioPitchEditorActivity : Activity() {
     }
 
     private fun loadSelectedAudio(uri: Uri, fromRecorder: Boolean) {
-        try {
-            // Open the provider stream immediately so invalid or revoked document URIs
-            // are reported here instead of crashing a later playback/analysis action.
-            contentResolver.openInputStream(uri)?.use { stream ->
-                if (stream.read() < 0) throw IllegalStateException("الملف الصوتي فارغ")
-            } ?: throw IllegalStateException("تعذر الوصول إلى الملف المحدد")
-
+        status.text = "جارٍ استيراد الملف إلى مساحة التطبيق…"
+        analyzeButton.isEnabled = false
+        Thread {
+            var imported: File? = null
             try {
-                contentResolver.takePersistableUriPermission(
-                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: SecurityException) {
-                // Some providers grant temporary access only; keep using the live grant.
-            } catch (_: Exception) {
-                // Non-document URIs (for example, a recorder output) may not be persistable.
+                val mime = contentResolver.getType(uri).orEmpty().lowercase()
+                val extension = when {
+                    mime.contains("wav") -> "wav"
+                    mime.contains("mpeg") || mime.contains("mp3") -> "mp3"
+                    mime.contains("ogg") -> "ogg"
+                    mime.contains("mp4") || mime.contains("m4a") -> "m4a"
+                    mime.contains("aac") -> "aac"
+                    else -> "audio"
+                }
+                imported = File(cacheDir, "maqam_import_${System.currentTimeMillis()}.$extension")
+                val input = contentResolver.openInputStream(uri)
+                    ?: throw IllegalStateException("تعذر فتح الملف المختار")
+                input.use { stream ->
+                    imported.outputStream().use { output -> stream.copyTo(output) }
+                }
+                if (imported.length() <= 0L) throw IllegalStateException("الملف الصوتي فارغ")
+                val stableUri = Uri.fromFile(imported)
+                runOnUiThread {
+                    source = stableUri
+                    stopSourcePreview()
+                    stopProcessedPreview()
+                    outputBytes = null
+                    previewButton.isEnabled = false
+                    saveButton.isEnabled = false
+                    sourcePreviewButton.isEnabled = true
+                    analyzeButton.isEnabled = true
+                    timeline.isEnabled = true
+                    timeline.progress = 0
+                    positionLabel.text = "00:00 / 00:00"
+                    analyzedFrames = emptyList()
+                    currentNoteLabel.text = "النغمة عند المؤشر: —"
+                    maqamPhraseLabel.text = "تحليل الجملة اللحنية: بانتظار التحليل"
+                    waveform.setLevels(FloatArray(0))
+                    waveform.setPlaybackProgress(0f)
+                    analysisLabel.text = "اضغط «تحليل الملف» لاستخراج النوتات والتوقيت من WAV أو MP3."
+                    status.text = if (fromRecorder) "تم تحميل التسجيل وتجهيزه." else "تم استيراد الملف وتجهيزه بنجاح."
+                }
+            } catch (e: Exception) {
+                try { imported?.delete() } catch (_: Exception) {}
+                runOnUiThread {
+                    analyzeButton.isEnabled = false
+                    status.text = "تعذر استيراد الملف: ${e.message ?: "تحقق من صلاحية الملف"}"
+                    Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
+                }
             }
-
-            source = uri
-            stopSourcePreview()
-            stopProcessedPreview()
-            outputBytes = null
-            previewButton.isEnabled = false
-            saveButton.isEnabled = false
-            sourcePreviewButton.isEnabled = true
-            analyzeButton.isEnabled = true
-            timeline.isEnabled = true
-            timeline.progress = 0
-            positionLabel.text = "00:00 / 00:00"
-            analyzedFrames = emptyList()
-            currentNoteLabel.text = "النغمة عند المؤشر: —"
-            maqamPhraseLabel.text = "تحليل الجملة اللحنية: بانتظار التحليل"
-            waveform.setLevels(FloatArray(0))
-            waveform.setPlaybackProgress(0f)
-            analysisLabel.text = "اضغط «تحليل الملف» لاستخراج النوتات والتوقيت من WAV أو MP3."
-            status.text = if (fromRecorder) {
-                "تم تحميل التسجيل. يمكنك تشغيله أو بدء التحليل."
-            } else {
-                "تم استيراد الملف بنجاح. يمكنك تشغيله أو بدء التحليل."
-            }
-        } catch (e: Exception) {
-            status.text = "تعذر استيراد الملف: ${e.message ?: "تحقق من صلاحية الملف"}"
-            Toast.makeText(this, status.text, Toast.LENGTH_LONG).show()
-        }
+        }.start()
     }
 
     private fun analyzeSelectedFile() {
@@ -566,8 +564,12 @@ class AudioPitchEditorActivity : Activity() {
         status.text = "جارٍ تحليل ومعالجة الملف…"
         Thread {
             try {
-                val raw = contentResolver.openInputStream(input)?.use { it.readBytes() }
-                    ?: throw IllegalStateException("تعذر قراءة الملف")
+                val raw = if (input.scheme == "file") {
+                    File(input.path!!).readBytes()
+                } else {
+                    contentResolver.openInputStream(input)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("تعذر قراءة الملف")
+                }
                 val processed = WavPitch.process(raw, quarterSteps, gainPercent, compressorPercent, reverbPercent, normalizeOutput)
                 outputBytes = processed
                 runOnUiThread {
@@ -612,7 +614,7 @@ class AudioPitchEditorActivity : Activity() {
                     status.text = "تعذر تشغيل هذا الملف الصوتي"
                     true
                 }
-                setDataSource(this@AudioPitchEditorActivity, uri)
+                if (uri.scheme == "file") setDataSource(uri.path!!) else setDataSource(this@AudioPitchEditorActivity, uri)
                 prepareAsync()
             }
         } catch (e: Exception) {
