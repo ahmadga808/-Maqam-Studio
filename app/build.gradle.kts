@@ -11,8 +11,8 @@ android {
         applicationId = "com.maqamstudio.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.15.1"
+        versionCode = 18
+        versionName = "0.16.0"
     }
 
     signingConfigs {
