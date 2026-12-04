@@ -462,7 +462,7 @@ class MainActivity : Activity() {
             label(c, "＋", 48f, 927f, 25f, gold, true, Paint.Align.CENTER)
             rounded(c, 20f, 970f, w - 20f, 1044f, if (recording) Color.rgb(139, 54, 61) else gold, 18f)
             label(c, if (recording) "إيقاف التحليل المباشر" else "ابدأ التحليل بالميكروفون", w / 2f, 1015f, 15f, if (recording) white else Color.rgb(20, 23, 29), true, Paint.Align.CENTER)
-            label(c, "الإصدار 0.14.0  •  تحليل صوتي محلي", w / 2f, 1080f, 9f, muted, false, Paint.Align.CENTER)
+            label(c, "الإصدار 0.15.0  •  استوديو صوتي محلي", w / 2f, 1080f, 9f, muted, false, Paint.Align.CENTER)
             c.restore()
         }
 
