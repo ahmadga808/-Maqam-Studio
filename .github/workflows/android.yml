@@ -33,7 +33,7 @@ jobs:
           MAQAM_KEYSTORE_PASSWORD: ${{ secrets.MAQAM_KEYSTORE_PASSWORD }}
           MAQAM_KEY_ALIAS: ${{ secrets.MAQAM_KEY_ALIAS }}
           MAQAM_KEY_PASSWORD: ${{ secrets.MAQAM_KEY_PASSWORD }}
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon testDebugUnitTest assembleDebug
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
