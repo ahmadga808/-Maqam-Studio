@@ -16,6 +16,7 @@ import android.widget.Button
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.Spinner
+import android.widget.ScrollView
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.SeekBar
@@ -398,7 +399,8 @@ class AudioPitchEditorActivity : Activity() {
         root.addView(previewButton)
         root.addView(saveButton)
         root.addView(Button(this).apply { text = "رجوع"; setOnClickListener { finish() } })
-        setContentView(root)
+        val scroll = ScrollView(this).apply { isFillViewport = true; addView(root) }
+        setContentView(scroll)
         playbackHandler.post(playbackTicker)
     }
 
