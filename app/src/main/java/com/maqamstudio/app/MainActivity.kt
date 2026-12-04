@@ -391,7 +391,7 @@ class MainActivity : Activity() {
             c.drawRoundRect(b, 22f, 22f, p)
             p.color = Color.BLACK; p.textSize = 18f; p.typeface = Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.CENTER
             c.drawText(if (recording) "إيقاف التحليل الحي" else "ابدأ التحليل بالميكروفون", w/2, height-74f, p)
-            text(c, "الإصدار 0.7 • كشف النوتات بخوارزمية YIN", w-32, height-20f, 10f, muted)
+            text(c, "الإصدار 0.8 • تسجيل صوتي ممتد دون تحميله كاملاً في الذاكرة", w-32, height-20f, 10f, muted)
         }
         override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
             if (event.action == android.view.MotionEvent.ACTION_UP && event.y > height-220f && event.y < height-126f) {
