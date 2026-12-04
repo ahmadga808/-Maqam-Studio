@@ -33,6 +33,8 @@ class AudioPitchEditorActivity : Activity() {
     private lateinit var waveform: WaveformView
     private lateinit var timeline: SeekBar
     private lateinit var positionLabel: TextView
+    private lateinit var analysisLabel: TextView
+    private lateinit var analyzeButton: Button
     private val playbackHandler = Handler(Looper.getMainLooper())
     private val playbackTicker = object : Runnable {
         override fun run() {
@@ -110,6 +112,14 @@ class AudioPitchEditorActivity : Activity() {
         root.addView(timeline)
         status = label("لم يتم اختيار ملف", 14f)
         root.addView(status)
+        analyzeButton = Button(this).apply {
+            text = "تحليل الملف واستخراج النوتات"
+            isEnabled = false
+            setOnClickListener { analyzeSelectedFile() }
+        }
+        root.addView(analyzeButton)
+        analysisLabel = label("ستظهر هنا النوتات المكتشفة مع توقيتها", 13f)
+        root.addView(analysisLabel)
         waveform = WaveformView()
         root.addView(waveform, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 150))
         amount = label("التغيير: 0 نصف نغمة", 18f)
@@ -162,24 +172,16 @@ class AudioPitchEditorActivity : Activity() {
             previewButton.isEnabled = false
             saveButton.isEnabled = false
             sourcePreviewButton.isEnabled = true
+        if (::analyzeButton.isInitialized) analyzeButton.isEnabled = true
             timeline.isEnabled = true
             timeline.progress = 0
             positionLabel.text = "00:00 / 00:00"
             waveform.setLevels(FloatArray(0))
             status.text = "جارٍ قراءة الموجة الصوتية…"
-            Thread {
-                try {
-                    val waveBytes = contentResolver.openInputStream(data.data!!)?.use { it.readBytes() }
-                        ?: throw IllegalStateException("تعذر قراءة الملف")
-                    val levels = WavPitch.waveform(waveBytes, 180)
-                    runOnUiThread {
-                        waveform.setLevels(levels)
-                        status.text = "تم تحميل الملف وعرض موجته. اختر مقدار التغيير ثم اضغط معالجة."
-                    }
-                } catch (e: Exception) {
-                    runOnUiThread { status.text = "تعذر عرض الموجة: " + (e.message ?: "صيغة غير مدعومة") }
-                }
-            }.start()
+            analyzeButton.isEnabled = true
+            analysisLabel.text = "اضغط «تحليل الملف» لاستخراج النوتات والتوقيت من WAV أو MP3."
+            status.text = "تم تحميل الملف. يمكنك تشغيله وسحب المؤشر، أو بدء التحليل.";
+
             try {
                 contentResolver.takePersistableUriPermission(data.data!!, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: Exception) {}
@@ -199,6 +201,34 @@ class AudioPitchEditorActivity : Activity() {
                 }
             }.start()
         }
+    }
+
+    private fun analyzeSelectedFile() {
+        val uri = source ?: return
+        analyzeButton.isEnabled = false
+        status.text = "جارٍ فك ترميز الملف وتحليل النغمات…"
+        analysisLabel.text = "يتم استخراج المسار اللحني…"
+        Thread {
+            try {
+                val result = AudioFileAnalyzer.analyze(this, uri)
+                runOnUiThread {
+                    waveform.setLevels(result.waveform)
+                    val notes = result.frames
+                    val summary = if (notes.isEmpty()) "لم تُكتشف نغمات واضحة؛ جرّب تسجيلاً أنقى."
+                    else notes.take(24).joinToString("  •  ") {
+                        "${timeLabel((it.timeSeconds * 1000).toInt())} ${it.note} ${"%.1f".format(it.hz)}Hz"
+                    }
+                    analysisLabel.text = "المدة ${timeLabel((result.durationSeconds * 1000).toInt())} • ${notes.size} مقطع نغمي\n$summary"
+                    status.text = "اكتمل التحليل الصوتي للملف. النتيجة تعتمد على وضوح اللحن."
+                    analyzeButton.isEnabled = true
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    status.text = "تعذر تحليل الملف: ${e.message ?: "خطأ غير معروف"}"
+                    analyzeButton.isEnabled = true
+                }
+            }
+        }.start()
     }
 
     private fun prepareExport() {
