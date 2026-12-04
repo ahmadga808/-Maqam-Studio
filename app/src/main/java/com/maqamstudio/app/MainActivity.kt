@@ -52,7 +52,8 @@ class MainActivity : Activity() {
                     if (n > 0) {
                         val x = FloatArray(n) { data[it] / 32768f }
                         val result = Pitch.detect(x, sampleRate)
-                        runOnUiThread { studio.update(result, x) }
+                        val spectrum = Spectrum.analyze(x)
+                        runOnUiThread { studio.update(result, x, spectrum) }
                     }
                 }
             }.start()
@@ -110,6 +111,61 @@ class MainActivity : Activity() {
         }
     }
 
+
+
+    private object Spectrum {
+        fun analyze(samples: FloatArray): FloatArray {
+            val size = 2048
+            val real = DoubleArray(size)
+            val imag = DoubleArray(size)
+            val offset = (samples.size - size).coerceAtLeast(0)
+            for (i in 0 until size) {
+                val sample = if (i + offset < samples.size) samples[i + offset].toDouble() else 0.0
+                val window = 0.5 - 0.5 * cos(2.0 * PI * i / (size - 1))
+                real[i] = sample * window
+            }
+            var j = 0
+            for (i in 1 until size) {
+                var bit = size shr 1
+                while ((j and bit) != 0) { j = j xor bit; bit = bit shr 1 }
+                j = j xor bit
+                if (i < j) {
+                    val temp = real[i]; real[i] = real[j]; real[j] = temp
+                }
+            }
+            var length = 2
+            while (length <= size) {
+                val angle = -2.0 * PI / length
+                val stepR = cos(angle)
+                val stepI = sin(angle)
+                var start = 0
+                while (start < size) {
+                    var wr = 1.0
+                    var wi = 0.0
+                    for (k in 0 until length / 2) {
+                        val even = start + k
+                        val odd = even + length / 2
+                        val tr = wr * real[odd] - wi * imag[odd]
+                        val ti = wr * imag[odd] + wi * real[odd]
+                        real[odd] = real[even] - tr
+                        imag[odd] = imag[even] - ti
+                        real[even] += tr
+                        imag[even] += ti
+                        val nextR = wr * stepR - wi * stepI
+                        wi = wr * stepI + wi * stepR
+                        wr = nextR
+                    }
+                    start += length
+                }
+                length = length shl 1
+            }
+            return FloatArray(64) { index ->
+                val bin = index + 1
+                val magnitude = hypot(real[bin], imag[bin]) / (size / 2.0)
+                (ln(1.0 + magnitude * 80.0) / ln(81.0)).toFloat().coerceIn(0f, 1f)
+            }
+        }
+    }
 
     // 24 pitch classes per octave; one step equals 50 cents.
     private object MaqamAnalyzer {
@@ -183,12 +239,14 @@ class MainActivity : Activity() {
         private var reading = Reading(0.0, "—", 0, 0.0)
         private var maqam = "ابدأ التحليل لاكتشاف المقام"
         private var wave = FloatArray(180)
+        private var spectrum = FloatArray(64)
         private val bg = Color.rgb(9, 13, 22)
         private val panel = Color.rgb(20, 28, 43)
         private val gold = Color.rgb(214, 168, 95)
         private val muted = Color.rgb(151, 165, 185)
-        fun update(r: Reading, samples: FloatArray) {
+        fun update(r: Reading, samples: FloatArray, spectrumData: FloatArray) {
             reading = r
+            spectrum = spectrumData
             maqam = MaqamAnalyzer.add(r)
             wave = FloatArray(180) { i ->
                 val start = i * samples.size / 180
@@ -217,22 +275,31 @@ class MainActivity : Activity() {
             p.color = gold; p.textSize = 22f; p.textAlign = Paint.Align.CENTER
             c.drawText(if (reading.hz > 0) "%.1f Hz".format(reading.hz) else "— Hz", w/2, 284f, p)
             text(c, "انحراف النغمة: ${reading.cents} سنت", w-48, 322f, 13f, muted)
-            card(c, 360f, 520f)
+            card(c, 360f, 550f)
             text(c, "شكل الموجة الصوتية", w-48, 397f, 16f, Color.WHITE, true)
             val mid = 455f
             p.color = Color.rgb(49, 66, 91); p.strokeWidth = 1.5f
             c.drawLine(48f, mid, w-48, mid, p)
             p.color = gold; p.strokeWidth = 2.5f; p.strokeCap = Paint.Cap.ROUND
             val dx = (w-96f)/wave.size
-            for (i in wave.indices) c.drawLine(48f+i*dx, mid-wave[i]*62, 48f+i*dx, mid+wave[i]*62, p)
-            card(c, 540f, 680f)
-            text(c, "تحليل الطبقة", w-48, 579f, 16f, Color.WHITE, true)
-            text(c, "الثقة التقريبية", w-48, 620f, 13f, muted)
-            text(c, "${(reading.confidence*100).roundToInt()}%", 100f, 620f, 15f, gold, true)
-            text(c, "تحليل المقام العربي", w-48, 657f, 13f, Color.WHITE, true)
+            for (i in wave.indices) c.drawLine(48f+i*dx, mid-wave[i]*42, 48f+i*dx, mid+wave[i]*42, p)
+            text(c, "الطيف الترددي المباشر FFT", w-48, 520f, 12f, Color.WHITE, true)
+            val specBase = 540f
+            val specWidth = (w - 96f) / spectrum.size
+            p.color = gold
+            for (i in spectrum.indices) {
+                val bar = spectrum[i] * 30f
+                val left = 48f + i * specWidth
+                c.drawRect(left, specBase - bar, left + max(1f, specWidth - 2f), specBase, p)
+            }
+            card(c, 570f, 710f)
+            text(c, "تحليل الطبقة", w-48, 609f, 16f, Color.WHITE, true)
+            text(c, "الثقة التقريبية", w-48, 650f, 13f, muted)
+            text(c, "${(reading.confidence*100).roundToInt()}%", 100f, 650f, 15f, gold, true)
+            text(c, "تحليل المقام العربي", w-48, 687f, 13f, Color.WHITE, true)
             p.color = gold; p.textSize = 15f; p.typeface = Typeface.DEFAULT_BOLD; p.textAlign = Paint.Align.RIGHT
-            c.drawText(maqam, w-48, 690f, p)
-            text(c, "تمييز أرباع الأصوات • خطوة 50 سنت", w-48, 710f, 10f, muted)
+            c.drawText(maqam, w-48, 720f, p)
+            text(c, "تمييز أرباع الأصوات • خطوة 50 سنت", w-48, 740f, 10f, muted)
             val edit = RectF(40f, height-204f, w-40f, height-132f)
             p.color = panel
             c.drawRoundRect(edit, 20f, 20f, p)
